@@ -25,6 +25,7 @@ import { BRANCH_PICKER } from './fragments/renderers/branchPicker';
 import { RUN_CARD } from './fragments/renderers/runCard';
 import { COST_PILL } from './fragments/renderers/costPill';
 import { CONFIRM_RUN } from './fragments/renderers/confirmRun';
+import { STALENESS } from './fragments/renderers/staleness';
 import { ADVANCED_OPTIONS } from './fragments/renderers/advancedOptions';
 import { TIMELINE } from './fragments/renderers/timeline';
 import { FINDINGS } from './fragments/renderers/findings';
@@ -79,6 +80,7 @@ function assembleClientScript(): string {
     BRANCH_PICKER,
     RUN_CARD,
     COST_PILL,
+    STALENESS,
     CONFIRM_RUN,
     ADVANCED_OPTIONS,
     TIMELINE,

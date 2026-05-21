@@ -34,6 +34,7 @@ No API key. No extra cost. Just your existing Claude subscription.
 - **💰 Pre-flight cost estimate** — a cost pill shows projected **tokens · wall-clock · USD ref** for *this* diff with *these* passes. A `cold / partial / calibrated` badge tells you how trustworthy it is, and a confirmation modal blocks accidental >200K-token runs.
 - **📈 Self-calibrating** — every pass records real telemetry; after 5+ runs a per-workspace regression replaces cold-start heuristics so estimates tighten for *your* repo + *your* machine.
 - **♻ Session reuse** — passes share a Claude CLI session (`--session-id` / `--resume`), reusing the prompt cache and cutting review cost ~60-70% on large diffs.
+- **🌿 Branch freshness gate** — one-click ff-only **Pull** for base + head, and a pre-flight check that flags stale branches (local behind upstream, head behind base, last fetch > 6h) with an inline banner. When the cost-confirm modal already fires the warnings ride inside it; otherwise a small dedicated modal offers *Pull then review* / *Review anyway* — never two interrupts back to back.
 - **⏸ Pause, resume & retry** — failed or cancelled reviews snapshot themselves; one-click Resume with per-pass Retry.
 - **🔁 Apply Fix preview** — fixes open as a VS Code diff editor; edit the right side, then Apply or Discard from the title bar.
 - **🔕 Silence noise** — dismiss findings as "this one" or "this pattern, everywhere"; future matches come back muted with a 🔕 badge, restorable any time.
@@ -76,10 +77,10 @@ The review panel opens beside your editor. Pick a base + head, choose which pass
 
 The panel is a drag-resizable two-pane layout with a collapsible left rail and an activity-bar sidebar that mirrors progress.
 
-- **Branch picker** — local + remote branches with author / subject / age, fetch & prune in one click, ahead-behind counter, SSH-passphrase prompts handled inline. **Locate** clears the filter and scrolls to the selected base + head in long branch lists.
+- **Branch picker** — local + remote branches with author / subject / age, fetch & prune in one click, **Pull** to fast-forward both selected branches from their upstreams (without checkout — safe to run from any branch), ahead-behind counter, SSH-passphrase prompts handled inline. **Locate** clears the filter and scrolls to the selected base + head in long branch lists. A staleness banner surfaces when the local base is behind its upstream, the head is behind its upstream, the head is behind the base (rebase nudge), or the last `git fetch` was more than 6 hours ago — with inline *Pull now* / *Fetch* / *Dismiss*.
 - **Analysis passes** — pill checkboxes grouped by phase, with presets (*fast*, *deep*, *security focus*, *performance focus*, *accessibility focus*). Selection persists across sessions.
 - **Advanced Options** — inline `fast / balanced / deep / obsessive` depth picker, *Session reuse* toggle, *Developer diagnostics* toggle. Each change writes through to `settings.json` and re-runs the cost estimate.
-- **Cost pill + confirm modal** — `~95K tokens · ~6 min · $0.45 ref` with a `cold / partial / calibrated` badge; click for a per-pass breakdown. Estimates above ~200K tokens open a confirmation modal with files / lines / driving factors and a "don't ask again under N tokens" opt-out.
+- **Cost pill + confirm modal** — `~95K tokens · ~6 min · $0.45 ref` with a `cold / partial / calibrated` badge; click for a per-pass breakdown. Estimates above ~200K tokens open a confirmation modal with files / lines / driving factors and a "don't ask again under N tokens" opt-out. When the branches are also stale at the moment you hit RUN, the modal grows a second amber callout listing the staleness reasons and gains a *Pull, then run* footer button — one decision, two concerns.
 - **Live activity** — per-pass timeline (queued → running → done), streaming snippet of Claude's current thinking, inline Retry / Skip / Stop on failure, and a `◆ in=42K (cache 78%) out=1.2K · $0.012 · 8.3s` line per completed pass. Each telemetry chip carries a tooltip explaining the metric and showing the underlying numbers (input/output split, cache hit ratio, CLI-vs-wall time, tool names).
 - **Change map** — the explore pass classifies each changed file (`new-feature`, `refactor`, `bugfix`, `migration`, `config`, `deps`, `test`, `docs`, `style`) with a blast-radius badge, surfaced above the findings grid.
 - **Executive summary** — verdict, risk score, top concerns, strengths — emitted on completion.
@@ -161,6 +162,23 @@ Every completed pass emits a telemetry record (token buckets, cost, cache split,
 With session reuse on (default), the orchestrator opens **two** Claude CLI sessions per review — `withTools` (structural pass only) and `noTools` (everything else) — and threads `--session-id` / `--resume` so the prompt cache survives across passes. The CLI reports the saving as cache-read tokens (typically 10× cheaper than fresh input); empirically **~60-70% cost reduction** vs. spawning isolated processes.
 
 If `--resume` ever fails (expired or corrupted session), the orchestrator resets that session and the next pass starts fresh — the review keeps running. Toggle via the Advanced Options panel or `claudeReviewer.useSessionReuse`; disable only if you suspect cross-pass interference.
+
+---
+
+## Branch freshness gate
+
+Reviewing a branch whose local copy is out of date can produce misleading findings — the diff might not reflect what's actually on the remote. The panel checks for four staleness signals every time you change the selected base or head:
+
+| Signal | What it means | Suggested action |
+|---|---|---|
+| **Local base behind its upstream** | `git fetch` pulled new commits on `origin/main` that aren't on your local `main` yet | *Pull now* (ff-only) |
+| **Local head behind its upstream** | Your feature branch's local copy is behind `origin/<feature>` | *Pull now* (ff-only) |
+| **Head behind base** | The branch you're reviewing is missing recent base commits | Rebase / merge — *Pull now* doesn't help here, so it's not offered |
+| **Last fetch > 6h ago** | The cached remote state may be stale; nothing else lit up but the data is old | *Fetch* |
+
+The banner sits between the ahead-behind pill and the run card, uses the **sev-major** amber tone (not red — this is a nudge, not a hard error), and is dismissable per `(base, head)` pair. The dismiss bit doesn't bypass the pre-start gate: at the moment you hit RUN, staleness re-surfaces either *inside* the cost-confirm modal (when one would fire anyway) or as a small dedicated modal with three actions — *Pull, then review* (chains the pull and the run), *Review anyway* (acknowledged risk), or *Cancel*. Designed to avoid stacking two interrupts back to back.
+
+The dedicated **Pull** button next to *Fetch* in the branch picker uses `git fetch <remote> <remoteBranch>:<localBranch>` instead of `git pull`, so it can fast-forward both branches without checking either of them out — safe to run while your working tree is on a third branch or has uncommitted changes. Refuses to create merge commits: if the local branch has diverged from its upstream, you'll see a clear message explaining the manual rebase / merge needed.
 
 ---
 

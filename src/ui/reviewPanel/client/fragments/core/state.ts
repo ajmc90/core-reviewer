@@ -33,6 +33,22 @@ export const STATE = `
     selectedBase: null, selectedHead: null,
     showLocal: true, showRemote: true, branchSearch: '', fetching: false,
     abReqId: '', abResult: null,
+    // Pull-in-flight flag. Disables the Pull button while a pullBranches
+    // request round-trips so the user can't fire it twice.
+    pulling: false,
+    // Most recent staleness snapshot from the host, keyed by reqId so
+    // late responses for an earlier (base, head) pair don't clobber the
+    // current one. null = not yet requested for the current selection.
+    stalenessReqId: '',
+    staleness: null,
+    // User dismissed the staleness banner for the current (base, head)
+    // pair. Cleared whenever selection changes or pull completes.
+    stalenessDismissed: false,
+    // When the user picks "Pull and review" in either confirmation modal,
+    // we stash the start callback here and the pullDone handler invokes
+    // it once at least one branch updated successfully. null = no pending
+    // start; cleared on modal cancel.
+    pendingStartAfterPull: null,
     isRunning: false,
     passes: Object.assign({}, defaultPasses, persisted.passes || {}),
     leftCollapsed: !!persisted.leftCollapsed,

@@ -31,21 +31,31 @@ export const RESPONSIVE_CSS = String.raw`
   /* Stacked layout: rows = left (user-resizable), 8px drag handle, right.
    * --left-h defaults to "auto" so the left sizes to content until the user
    * starts dragging the handle; from then on it's a pixel value. */
-  main{ grid-template-columns: minmax(0,1fr) !important; grid-template-rows: var(--left-h) 8px 1fr }
+  main{ grid-template-columns: minmax(0,1fr) !important; grid-template-rows: var(--left-h) 12px 1fr }
   /* Reorient the gutter as a horizontal drag handle. It keeps the same DOM
    * element + event listeners; the JS switches between width/height drag
-   * based on viewport. */
+   * based on viewport. Beefier in stacked because the panel is narrow and
+   * the handle is the only affordance that the top section is resizable. */
   .gutter{
     width: 100%;
-    height: 8px;
+    height: 12px;
     cursor: row-resize;
     border-top: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--accent) 18%, var(--border));
   }
-  .gutter::before{ inset: -3px 0 }  /* horizontal hit-area enlargement */
+  .gutter::before{ inset: -6px 0 }  /* horizontal hit-area enlargement */
   .gutter::after{
-    width: 32px; height: 2px;  /* swap orientation of the grip indicator */
+    width: 48px; height: 3px;  /* swap orientation of the grip indicator */
+    background: color-mix(in srgb, var(--fg) 55%, transparent);
   }
+  .gutter:hover, .gutter[data-active="1"]{
+    background: var(--accent);
+  }
+  /* Cap the top section so it can never push the findings list completely
+   * out of view. The user can still drag past this via the gutter; this is
+   * only the auto-sized default. */
+  .left{ max-height: 60vh }
   main[data-resizing="1"]{ cursor: row-resize }
   /* Left needs its own scroll back so user-set height actually shows scroll
    * inside the pane instead of growing the document. */
@@ -85,8 +95,11 @@ export const RESPONSIVE_CSS = String.raw`
    * that auto-height would create inside the flex .left container. */
   main[data-collapsed="1"]{
     grid-template-columns: minmax(0,1fr) !important;
-    grid-template-rows: min-content 8px 1fr;
+    grid-template-rows: min-content 12px 1fr;
   }
+  /* When collapsed, the top is min-content (compact strip) — the 60vh cap
+   * isn't needed and would create a visual gap. */
+  main[data-collapsed="1"] .left{ max-height: none }
   main[data-collapsed="1"] .left{
     padding: var(--s-2) var(--s-3);
     overflow: hidden;

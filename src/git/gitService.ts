@@ -112,6 +112,72 @@ export class GitService {
     return this.exec(args, { maxBuffer: 4 * 1024 * 1024 });
   }
 
+  /**
+   * Fast-forward pull a local branch from its upstream. Refuses to create
+   * merge commits (--ff-only): if the local branch diverged from upstream,
+   * git exits non-zero and we surface the message so the user can decide.
+   *
+   * Implementation note: we DO NOT call `git pull` because that would require
+   * checking out the branch first. Instead we use `fetch + merge-base + update-ref`
+   * via `git fetch <remote> <branch>:<branch>`, which fast-forwards the local
+   * ref to match the remote tip WITHOUT touching the working tree. Same end
+   * state as a ff-only pull, but safe to run while the user is on a different
+   * branch (or has uncommitted changes on the current one).
+   *
+   * Returns the output so the caller can show "already up to date" / "X..Y" to
+   * the user.
+   */
+  async pullFfOnly(branch: string): Promise<string> {
+    // Resolve upstream first — without it there's nothing to pull. The error
+    // is informative (we expose the branch name) so the caller can show a
+    // skipped-because-no-upstream message instead of a raw git error.
+    let upstream: string;
+    try {
+      upstream = (await this.exec(['rev-parse', '--abbrev-ref', `${branch}@{upstream}`])).trim();
+    } catch {
+      throw new Error(`${branch} has no upstream`);
+    }
+    const slash = upstream.indexOf('/');
+    if (slash <= 0) throw new Error(`${branch} upstream "${upstream}" is malformed`);
+    const remote = upstream.slice(0, slash);
+    const remoteBranch = upstream.slice(slash + 1);
+    // `fetch <remote> <remoteBranch>:<localBranch>` only succeeds when the
+    // update is a fast-forward; otherwise git rejects with "non-fast-forward"
+    // and our exec wrapper surfaces it. Exactly the behavior we want.
+    try {
+      return await this.exec(['fetch', remote, `${remoteBranch}:${branch}`], { maxBuffer: 4 * 1024 * 1024 });
+    } catch (e: any) {
+      const msg = String(e?.message ?? '');
+      if (/non-fast-forward|rejected/i.test(msg)) {
+        throw new Error(`${branch} has diverged from ${upstream} — manual merge/rebase needed`);
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * Wall-clock time of the most recent successful `git fetch` in this
+   * repository, derived from the mtime of .git/FETCH_HEAD. Returns null if
+   * the file doesn't exist (fresh clone with no fetch yet) or stat fails.
+   *
+   * Used by the staleness check to nudge the user when fetched data is more
+   * than a few hours old.
+   */
+  async lastFetchTime(): Promise<Date | null> {
+    try {
+      const gitDir = (await this.exec(['rev-parse', '--git-dir'])).trim();
+      // gitDir is relative to cwd; resolve against it. require() of fs/path
+      // is lazy so we don't widen the top-of-file import surface.
+      const path = require('path') as typeof import('path');
+      const fs = require('fs') as typeof import('fs');
+      const fetchHead = path.isAbsolute(gitDir) ? path.join(gitDir, 'FETCH_HEAD') : path.join(this.cwd, gitDir, 'FETCH_HEAD');
+      const st = fs.statSync(fetchHead);
+      return st.mtime;
+    } catch {
+      return null;
+    }
+  }
+
   async remotes(): Promise<string[]> {
     const out = await this.exec(['remote']);
     return out.split('\n').map((s) => s.trim()).filter(Boolean);

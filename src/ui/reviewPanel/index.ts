@@ -162,6 +162,10 @@ export class ReviewPanel {
       await this.refreshBranches();
     } else if (msg?.type === 'fetchBranches') {
       await this.fetchBranches(!!msg.prune);
+    } else if (msg?.type === 'pullBranches' && Array.isArray(msg.branches)) {
+      await this.pullBranches(msg.branches.map((b: unknown) => String(b)));
+    } else if (msg?.type === 'requestStaleness' && msg.base && msg.head) {
+      await this.computeStaleness(String(msg.base), String(msg.head), String(msg.reqId || ''));
     } else if (msg?.type === 'startReview' && msg.base && msg.head) {
       const passes: Partial<PassConfig> | undefined = msg.passes && typeof msg.passes === 'object'
         ? sanitizePasses(msg.passes)
@@ -214,6 +218,76 @@ export class ReviewPanel {
     if (!git) return;
     const result = await git.aheadBehind(base, head);
     this.post({ type: 'aheadBehind', reqId, base, head, result });
+  }
+
+  /**
+   * Fast-forward pull the given local branches from their upstreams. Runs
+   * them sequentially (rather than in parallel) so the per-branch result
+   * order in the response matches the request — the client renders a
+   * per-branch row of outcomes. Remote refs (origin/main) are silently
+   * skipped: there's nothing to pull because the local copy IS the remote.
+   *
+   * Each branch produces a `{branch, ok, message}` record so the UI can
+   * show partial success without bailing on the whole operation.
+   */
+  private async pullBranches(branches: string[]) {
+    const git = this.deps.getGit();
+    if (!git) return;
+    this.post({ type: 'pullStart', branches });
+    const results: Array<{ branch: string; ok: boolean; message: string }> = [];
+    for (const b of branches) {
+      // Remote-tracking branches (e.g. "origin/main") aren't real local
+      // refs — there's no upstream to ff-merge into them. Skip with a
+      // clear note so the client can still render a row.
+      if (b.includes('/')) {
+        results.push({ branch: b, ok: true, message: 'remote ref — no local pull needed' });
+        continue;
+      }
+      try {
+        const out = await git.pullFfOnly(b);
+        results.push({ branch: b, ok: true, message: (out.trim() || 'up to date').slice(0, 200) });
+      } catch (e: any) {
+        results.push({ branch: b, ok: false, message: e?.message ?? String(e) });
+      }
+    }
+    this.post({ type: 'pullDone', results });
+    // Refresh the branch snapshot so the picker's commit subject / date
+    // for any updated ref reflects the new tip. Also re-runs the
+    // staleness check on next selection (client kicks it off).
+    await this.refreshBranches();
+  }
+
+  /**
+   * Compute the staleness signals the client banner / pre-flight check
+   * cares about: local vs upstream for both base and head, head vs base,
+   * and the last-fetch age. Each piece is best-effort — if any single
+   * lookup fails (branch has no upstream, no remote configured, etc.)
+   * we return null for that slot so the client renders only what we know.
+   */
+  private async computeStaleness(base: string, head: string, reqId: string) {
+    const git = this.deps.getGit();
+    if (!git) return;
+    // Local-vs-upstream comparisons only make sense for LOCAL branches
+    // (foo). A remote-tracking branch (origin/foo) IS its upstream, so the
+    // comparison is degenerate — skip it.
+    const baseIsLocal = !base.includes('/');
+    const headIsLocal = !head.includes('/');
+    const [baseVsUpstream, headVsUpstream, headVsBase, lastFetch] = await Promise.all([
+      baseIsLocal ? git.aheadBehind(`${base}@{upstream}`, base).catch(() => null) : Promise.resolve(null),
+      headIsLocal ? git.aheadBehind(`${head}@{upstream}`, head).catch(() => null) : Promise.resolve(null),
+      git.aheadBehind(base, head).catch(() => null),
+      git.lastFetchTime().catch(() => null),
+    ]);
+    this.post({
+      type: 'staleness',
+      reqId,
+      base,
+      head,
+      baseVsUpstream,
+      headVsUpstream,
+      headVsBase,
+      lastFetchISO: lastFetch ? lastFetch.toISOString() : null,
+    });
   }
 
   /**

@@ -42,6 +42,19 @@ export const CONFIRM_RUN = `
    *     or the default).
    */
   function maybeConfirmAndStart(){
+    // Staleness gate runs first. It decides whether to:
+    //   - proceed (no staleness) → fall through to the cost check
+    //   - embed (staleness AND cost modal will fire) → enrich the cost
+    //     modal with staleness rows when we open it
+    //   - modal (staleness AND cost modal won't fire) → small dedicated
+    //     modal whose primary action either pulls then continues, or
+    //     proceeds anyway
+    const gate = staleStartGate();
+    if (gate.mode === 'modal'){
+      // No cost modal would fire, so own the confirmation entirely.
+      openStalenessModal(() => dispatchStartReview());
+      return;
+    }
     const est = state.estimate;
     if (!est){
       // No estimate (no branches yet, or pre-run fetch in flight). Defer to
@@ -58,7 +71,9 @@ export const CONFIRM_RUN = `
       dispatchStartReview();
       return;
     }
-    openCostConfirmModal();
+    // embedStale=true tells the modal to render a staleness aside inside
+    // its body and offer "Pull, then run" as an extra footer action.
+    openCostConfirmModal({ embedStale: gate.mode === 'embed' });
   }
 
   function fmtTokensCompact(n){
@@ -79,11 +94,14 @@ export const CONFIRM_RUN = `
     return Number.MAX_SAFE_INTEGER;
   }
 
-  function openCostConfirmModal(){
+  function openCostConfirmModal(opts){
     const existing = document.getElementById('cost-confirm');
     if (existing) existing.remove();
     const est = state.estimate;
     if (!est) return;
+    const embedStale = !!(opts && opts.embedStale);
+    const staleRows = embedStale ? distillStaleness(state.staleness) : [];
+    const anyStalePullable = staleRows.some(r => !!r.pullable);
 
     const overlay = document.createElement('div');
     overlay.id = 'cost-confirm';
@@ -150,6 +168,22 @@ export const CONFIRM_RUN = `
             '<span>' + esc(tMsg('cost.confirmSubWarn')) + '</span>' +
           '</aside>' +
 
+          // Staleness rows, when both the cost modal AND staleness fire at
+          // the same time — single modal, two concerns. We do not show this
+          // as a separate dialog because that would be two interrupts back
+          // to back for the same action.
+          (staleRows.length > 0
+            ? '<aside class="cost-confirm-modal__warn cost-confirm-modal__warn--stale" role="note">' +
+                '<span class="cost-confirm-modal__warn-icon" aria-hidden="true">⚠</span>' +
+                '<div>' +
+                  '<strong>' + esc(tMsg('stale.modalInsideTokens')) + '</strong>' +
+                  '<ul class="cost-confirm-modal__factors">' +
+                    staleRows.map(r => '<li>' + esc(r.text) + '</li>').join('') +
+                  '</ul>' +
+                '</div>' +
+              '</aside>'
+            : '') +
+
           '<label class="cost-confirm-modal__suppress">' +
             '<input type="checkbox" id="cost-confirm-suppress"/> ' +
             '<span>' + esc(tMsg('cost.confirmSuppress', { tokens: fmtTokensCompact(nextCleanThresholdTier(est.centralTokens)) })) + '</span>' +
@@ -160,6 +194,11 @@ export const CONFIRM_RUN = `
           '<button type="button" class="btn btn--ghost" data-action="cancel">' +
             esc(tMsg('cost.confirmCancel')) +
           '</button>' +
+          (anyStalePullable
+            ? '<button type="button" class="btn btn--ghost" data-action="pull">' +
+                esc(tMsg('stale.modalPullAndReview')) +
+              '</button>'
+            : '') +
           '<button type="button" class="btn btn--primary" data-action="confirm">' +
             esc(tMsg('cost.confirmRun')) +
           '</button>' +
@@ -207,6 +246,15 @@ export const CONFIRM_RUN = `
         vscode.setState && vscode.setState(Object.assign({}, persisted, { costConfirmThreshold: newThreshold }));
       }
 
+      if (a === 'pull'){
+        // "Pull, then run" — queue the start, kick off the pull. The
+        // pullDone handler in messageRouter consumes pendingStartAfterPull
+        // and dispatches startReview once at least one pull succeeded.
+        close();
+        state.pendingStartAfterPull = () => dispatchStartReview();
+        triggerPullBoth();
+        return;
+      }
       if (a === 'confirm'){
         close();
         dispatchStartReview();

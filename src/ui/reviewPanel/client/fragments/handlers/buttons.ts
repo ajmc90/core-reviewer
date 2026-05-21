@@ -99,6 +99,9 @@ export const BUTTONS = `
     const b = $('#btn-fetch'); b.setAttribute('aria-disabled','true'); b.innerHTML = '<span aria-hidden="true">⟳</span> '+esc(tMsg('panel.fetching'));
     vscode.postMessage({type:'fetchBranches', prune:true});
   });
+  $('#btn-pull').addEventListener('click', () => {
+    triggerPullBoth();
+  });
   $('#btn-start').addEventListener('click', () => {
     if (state.isRunning){
       // Acts as Stop while running. Disable immediately so it can't be

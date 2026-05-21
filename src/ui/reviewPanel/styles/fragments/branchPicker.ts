@@ -168,4 +168,62 @@ export const BRANCH_PICKER_CSS = String.raw`
 .notice[data-empty="1"]{ display:none }
 .notice--error{ background: color-mix(in srgb, var(--sev-critical) 12%, transparent); color: var(--sev-critical); border:1px solid color-mix(in srgb, var(--sev-critical) 30%, transparent) }
 
+/* ─── Staleness banner — inline warning above Start Review ───
+ * Designed to sit between the ahead/behind pill and the run card. Uses the
+ * warning-amber severity tone (same hue family as sev-major) so it reads
+ * as "attention, but not blocking" — different from .notice--error which
+ * is red and signals a hard failure. */
+.stale-banner{
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+  padding: var(--s-3);
+  border-radius: var(--r-md);
+  font-size: var(--t-xs);
+  line-height: var(--lh-normal);
+  background: color-mix(in srgb, var(--sev-major) 10%, transparent);
+  color: var(--fg);
+  border: 1px solid color-mix(in srgb, var(--sev-major) 35%, transparent);
+}
+.stale-banner[data-empty="1"]{ display:none }
+.stale-banner__head{
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.stale-banner__icon{
+  color: var(--sev-major);
+  font-size: var(--t-md);
+  line-height: 1;
+}
+.stale-banner__title{
+  font-weight: 600;
+  color: var(--fg);
+}
+.stale-banner__rows{
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--fg-muted);
+}
+.stale-banner__rows li{
+  padding-left: var(--s-4);
+  position: relative;
+}
+.stale-banner__rows li::before{
+  content: '·';
+  position: absolute;
+  left: var(--s-2);
+  color: var(--sev-major);
+}
+.stale-banner__actions{
+  display: flex;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+
 `;

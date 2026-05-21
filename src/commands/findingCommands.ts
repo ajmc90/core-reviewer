@@ -20,7 +20,8 @@ export function registerFindingCommands(rt: ExtensionRuntime): vscode.Disposable
       const fileUri = vscode.Uri.file(path.join(root, relPath));
       try {
         const doc = await vscode.workspace.openTextDocument(fileUri);
-        await vscode.window.showTextDocument(doc);
+        await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.Beside });
+        await vscode.commands.executeCommand('workbench.action.evenEditorWidths');
       } catch (e: any) {
         vscode.window.showErrorMessage(rt.tr('notif.couldNotOpen', { file: relPath, error: e?.message ?? String(e) }));
       }
@@ -36,7 +37,8 @@ export function registerFindingCommands(rt: ExtensionRuntime): vscode.Disposable
       const fileUri = vscode.Uri.file(path.join(root, finding.file));
       try {
         const doc = await vscode.workspace.openTextDocument(fileUri);
-        const editor = await vscode.window.showTextDocument(doc);
+        const editor = await vscode.window.showTextDocument(doc, { preview: false, viewColumn: vscode.ViewColumn.Beside });
+        await vscode.commands.executeCommand('workbench.action.evenEditorWidths');
         const startLine = Math.max(0, finding.range.startLine - 1);
         const endLine = Math.max(startLine, finding.range.endLine - 1);
         const range = new vscode.Range(startLine, 0, endLine, doc.lineAt(Math.min(endLine, doc.lineCount - 1)).text.length);

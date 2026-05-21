@@ -106,6 +106,7 @@ export const BRANCH_PICKER = `
     // the spinner once the estimate request set the flag.
     requestAheadBehind();
     requestEstimate();
+    requestStaleness();
     renderRightPaneState();
   }
   function requestAheadBehind(){
@@ -160,5 +161,6 @@ export const BRANCH_PICKER = `
     renderBranchPicker();
     requestAheadBehind();
     requestEstimate();
+    requestStaleness();
   }
 `;

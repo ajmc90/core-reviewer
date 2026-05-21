@@ -100,6 +100,9 @@ export function renderBody(lang: Lang, _tr: Tr, trE: TrE): string {
               <button class="btn btn--ghost btn--xs" id="btn-fetch" type="button" title="${trE('panel.fetchTitle')}" aria-label="${trE('panel.fetchAria')}">
                 <span aria-hidden="true">⟳</span> ${trE('panel.fetch')}
               </button>
+              <button class="btn btn--ghost btn--xs" id="btn-pull" type="button" title="${trE('panel.pullTitle')}" aria-label="${trE('panel.pullAria')}">
+                <span aria-hidden="true">⇣</span> ${trE('panel.pull')}
+              </button>
             </div>
 
             <div class="picker-row">
@@ -124,6 +127,7 @@ export function renderBody(lang: Lang, _tr: Tr, trE: TrE): string {
             </div>
 
             <div id="branch-error" class="notice notice--error" data-empty="1" role="alert"></div>
+            <div id="stale-banner" class="stale-banner" data-empty="1" role="status" aria-live="polite"></div>
           </div>
         </section>
 

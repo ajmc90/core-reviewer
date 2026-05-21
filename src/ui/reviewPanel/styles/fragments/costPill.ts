@@ -271,6 +271,18 @@ export const COST_PILL_CSS = String.raw`
   font-size: 14px;
   line-height: 1.3;
 }
+/* Staleness flavor of the same callout — uses the sev-major tone so the
+ * two warnings inside the modal (subscription + staleness) read as
+ * distinct concerns rather than as one repeated message. */
+.cost-confirm-modal__warn--stale{
+  background: color-mix(in srgb, var(--sev-major) 10%, transparent);
+  border-left-color: color-mix(in srgb, var(--sev-major) 70%, var(--border));
+}
+.cost-confirm-modal__warn--stale .cost-confirm-modal__warn-icon{
+  color: var(--sev-major);
+}
+.cost-confirm-modal__warn--stale strong{ display: block; margin-bottom: 4px }
+.cost-confirm-modal__warn--stale ul{ margin: 0; padding-left: var(--s-4) }
 .cost-confirm-modal__suppress{
   display: flex; align-items: center; gap: 8px;
   margin-top: var(--s-3);

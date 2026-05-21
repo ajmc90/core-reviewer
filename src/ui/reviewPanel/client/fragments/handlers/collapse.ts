@@ -162,9 +162,26 @@ export const COLLAPSE = `
     // between desktop and stacked (window resize, dev-tools open, vscode
     // side panel resize). The chevron glyph depends on axis (›/‹ for
     // horizontal collapse, ▾/▴ for vertical), so we must re-render it.
-    window.addEventListener('resize', () => {
-      gutter.setAttribute('aria-orientation', isStacked() ? 'horizontal' : 'vertical');
+    // Also: when the layout flips INTO stacked and the user has never
+    // dragged the horizontal handle (leftHeight is unset), seed a centered
+    // default so the findings list below stays visible — otherwise --left-h:
+    // auto lets the top section grow to its content and pushes the gutter
+    // off-screen, making the resize affordance impossible to discover.
+    function syncLayout(){
+      const nowStacked = isStacked();
+      gutter.setAttribute('aria-orientation', nowStacked ? 'horizontal' : 'vertical');
+      if (nowStacked && !state.leftHeight){
+        const centered = Math.max(140, Math.round(window.innerHeight * 0.45));
+        setLeftHeight(centered);
+        // Persisted so the user's first interaction is from a sane default,
+        // not whatever 'auto' computed to on this particular run.
+        persist();
+      }
       applyCollapsed();
-    });
+    }
+    window.addEventListener('resize', syncLayout);
+    // Run once on init so the very first render in stacked mode is already
+    // centered, not just after the next resize event.
+    syncLayout();
   })();
 `;

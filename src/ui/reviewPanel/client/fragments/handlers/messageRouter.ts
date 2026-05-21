@@ -34,6 +34,46 @@ export const MESSAGE_ROUTER = `
     } else if (m.type === 'aheadBehind'){
       if (m.reqId !== state.abReqId) return;
       state.abResult = m.result; renderAB(); renderRightPaneState();
+    } else if (m.type === 'staleness'){
+      // Dedup: ignore responses for a (base, head) pair the user has already
+      // moved off of. stalenessReqId is reset on every pickBranch.
+      if (m.reqId !== state.stalenessReqId) return;
+      state.staleness = {
+        base: m.base, head: m.head,
+        baseVsUpstream: m.baseVsUpstream,
+        headVsUpstream: m.headVsUpstream,
+        headVsBase: m.headVsBase,
+        lastFetchISO: m.lastFetchISO,
+      };
+      renderStaleness();
+    } else if (m.type === 'pullStart'){
+      state.pulling = true;
+      const b = $('#btn-pull');
+      if (b){ b.setAttribute('aria-disabled','true'); b.innerHTML = '<span aria-hidden="true">⇣</span> '+esc(tMsg('panel.pulling')); }
+    } else if (m.type === 'pullDone'){
+      state.pulling = false;
+      const b = $('#btn-pull');
+      if (b){ b.removeAttribute('aria-disabled'); b.innerHTML = '<span aria-hidden="true">⇣</span> '+esc(tMsg('panel.pull')); }
+      // Log each per-branch outcome. ok results are info; failures are warn
+      // so the user sees them even with the log collapsed (toast-like nudge
+      // via the count badge).
+      for (const r of (m.results || [])){
+        if (r.ok) appendLive('info', tMsg('stale.pullOk', {branch: r.branch, message: r.message}));
+        else appendLive('warn', tMsg('stale.pullFail', {branch: r.branch, message: r.message}));
+      }
+      // Re-request staleness with the post-pull state so the banner clears
+      // if the pulls fixed everything. branchPicker will also re-render via
+      // the refreshBranches → branches message that follows pullDone.
+      requestStaleness();
+      // If the user kicked off Start with "Pull and review", run it now.
+      if (typeof state.pendingStartAfterPull === 'function'){
+        const cb = state.pendingStartAfterPull;
+        state.pendingStartAfterPull = null;
+        // Only proceed if at least one pull succeeded — otherwise the
+        // staleness is unchanged and starting now would defeat the gate.
+        const anyOk = (m.results || []).some(r => r.ok);
+        if (anyOk) cb();
+      }
     } else if (m.type === 'estimate'){
       applyEstimate(m); renderRightPaneState();
     } else if (m.type === 'settings'){
@@ -82,6 +122,7 @@ export const MESSAGE_ROUTER = `
   renderCostPill();
   renderAdvancedOptions();
   wireAdvancedOptions();
+  renderStaleness();
   bumpCounter();
 
   vscode.postMessage({type:'ready'});
