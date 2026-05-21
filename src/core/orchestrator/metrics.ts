@@ -5,10 +5,14 @@ import { CliResult, CliUsage, CliToolInvocation, CliModelUsage } from '../../cla
  *
  * Fields land in the passDone event (all optional so older partial-state
  * snapshots without telemetry still rehydrate cleanly). The estimator uses
- * persisted samples of this shape to calibrate token + cost predictions
- * against the inputs we can observe at plan-time (prompt size, enriched diff
- * size, depth). costUsd is preferred over token-multiplied estimates because
- * the CLI knows its own prices better than we ever will.
+ * persisted samples of this shape to calibrate token predictions against
+ * the inputs we can observe at plan-time (prompt size, enriched diff size,
+ * depth).
+ *
+ * costUsd is kept here because the CLI emits it natively — useful for the
+ * forensic NDJSON log when debugging unexpected runs. It is NOT propagated
+ * to the user-facing summary, samples, or UI: subscription users don't pay
+ * per token and surfacing dollar figures was misleading.
  */
 export interface PassMetrics {
   usage: CliUsage;

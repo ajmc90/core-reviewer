@@ -237,7 +237,11 @@ export const PASS_SELECTOR_CSS = String.raw`
   box-shadow: 0 -8px 12px -6px color-mix(in srgb, var(--bg) 60%, transparent);
 }
 .run-card{
-  display: flex; flex-direction: column; gap: var(--s-3);
+  display: flex; flex-direction: column;
+  /* Tightened from --s-3 (12px) to --s-2 (8px). The card was visually
+   * taller than it needed to be; rows have plenty of internal padding
+   * already, the gap between rows was the main offender. */
+  gap: var(--s-2);
   padding: var(--s-3);
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
@@ -258,23 +262,22 @@ export const PASS_SELECTOR_CSS = String.raw`
 .run-card[data-state="blocked"]{
   background: var(--bg-elev);
 }
-.run-card__head{
+
+/* Top meta row: passes chip on the left, cost pill on the right.
+ * Replaces the old <header> + standalone cost-pill stack which ate two
+ * rows. Wraps to two rows only when the right pane is narrow. */
+.run-card__meta{
   display: flex; align-items: center; gap: var(--s-2);
   flex-wrap: wrap;
-}
-.run-card__title{
-  margin: 0;
-  font-size: var(--t-xs); font-weight: 700;
-  text-transform: uppercase; letter-spacing: .1em;
-  color: var(--fg-muted);
+  min-height: 24px;
 }
 .run-card__chips{
   display: flex; flex-wrap: wrap; gap: 4px;
-  margin-left: auto;
+  min-width: 0;
 }
 .run-chip{
   display: inline-flex; align-items: center; gap: 6px;
-  padding: 3px 8px;
+  padding: 3px 9px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--bg);
@@ -298,6 +301,14 @@ export const PASS_SELECTOR_CSS = String.raw`
 .run-card__btn{
   width: 100%;
   display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
+  /* Tighten the CTA: previously it carried .btn--lg (9px+ padding,
+   * t-sm font), which combined with the gap stack made the card feel
+   * heavy. 6px vertical + t-sm font keeps it clearly the dominant
+   * element without dominating the panel. */
+  padding: 6px 14px;
+  font-size: var(--t-sm);
+  font-weight: 600;
+  border-radius: var(--r-md);
 }
 .run-card__btn-icon{ font-size: .9em; line-height: 1 }
 .run-card__btn[aria-disabled="true"]{

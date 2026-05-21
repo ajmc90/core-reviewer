@@ -583,4 +583,399 @@ export const RIGHT_PANE_STATE_CSS = String.raw`
   .progress-sticky{ flex-wrap: wrap }
   .progress-sticky__stop{ margin-left: 0 }
 }
+
+/* ════════════════════════════════════════════════════════════════════
+ * CINEMATIC IN-PROGRESS PANEL
+ *
+ * Replaces the old skeleton-card progress view while a review is running.
+ * The right pane becomes the show: hero stage with the active phase,
+ * horizontal phase rail, the live pass timeline (moved in from the left),
+ * a live signals strip (tokens / files / passes / discoveries), and a
+ * curtain that explains why findings are sealed until the run wraps.
+ *
+ * Animations are tuned to feel alive without being distracting — a single
+ * pulsing eyebrow dot, a shimmering progress bar on the active phase
+ * segment, and a soft glow that follows the discoveries lifecycle.
+ * ════════════════════════════════════════════════════════════════════ */
+.cinema{
+  display: flex; flex-direction: column;
+  gap: var(--s-4);
+  padding: var(--s-4) var(--s-3) var(--s-5);
+  max-width: 760px;
+  margin: 0 auto;
+  width: 100%;
+  animation: cinema-fade-in 360ms var(--ease) both;
+}
+@keyframes cinema-fade-in{
+  from{ opacity: 0; transform: translateY(6px) }
+  to  { opacity: 1; transform: translateY(0) }
+}
+
+/* ─── HERO STAGE ────────────────────────────────────────────────── */
+.cinema-stage{
+  position: relative;
+  display: flex; flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border-radius: var(--r-lg, 12px);
+  background:
+    radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--accent) 14%, transparent) 0%, transparent 55%),
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 4%, var(--bg)) 0%, var(--bg) 100%);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  overflow: hidden;
+}
+/* Earlier versions of this rule carried a diagonal sweep animation. It
+ * read as too "busy" inside VS Code — the panel sits beside the editor
+ * the user is reading, so we now keep the hero strictly static. The
+ * eyebrow pulse + the per-segment shimmer on the active phase bar carry
+ * all the "this is alive" signal we need. */
+.cinema-stage__head{
+  position: relative;
+  display: flex; align-items: flex-start; gap: var(--s-3);
+  z-index: 1;
+}
+.cinema-stage__lead{ flex: 1 1 auto; min-width: 0 }
+.cinema-stage__eyebrow{
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--accent) 80%, var(--fg));
+  margin-bottom: 6px;
+}
+.cinema-stage__pulse{
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 50%, transparent);
+  animation: cinema-pulse 1.6s ease-in-out infinite;
+}
+@keyframes cinema-pulse{
+  0%, 100%{ box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 50%, transparent); opacity: 1 }
+  50%     { box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 0%,  transparent); opacity: .55 }
+}
+.cinema-stage__title{
+  margin: 0;
+  font-size: clamp(20px, 2.6vw, 26px);
+  font-weight: 650;
+  line-height: 1.15;
+  color: var(--fg);
+  letter-spacing: -0.01em;
+}
+.cinema-stage__hint{
+  margin: 6px 0 0;
+  font-size: var(--t-sm);
+  color: var(--fg-muted);
+  line-height: var(--lh-normal);
+}
+.cinema-stage__timer{
+  flex-shrink: 0;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-inset) 80%, transparent);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--t-sm);
+  font-weight: 600;
+  color: var(--fg);
+}
+.cinema-stage__timer-icon{
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 1;
+}
+.cinema-stage__timer-val{ font-variant-numeric: tabular-nums }
+
+/* Phase progress bar — 4 segments. Active one shimmers, done ones are solid,
+ * pending ones stay dim. A subtle 'sliding wash' on the active segment makes
+ * the eye believe progress is happening even between phaseStart events. */
+.cinema-stage__progress{
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  z-index: 1;
+}
+.cinema-stage__seg{
+  display: flex; flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.cinema-stage__seg-bar{
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  position: relative;
+  overflow: hidden;
+}
+.cinema-stage__seg[data-state="done"] .cinema-stage__seg-bar{
+  background: color-mix(in srgb, var(--accent) 65%, var(--bg-inset));
+}
+.cinema-stage__seg[data-state="active"] .cinema-stage__seg-bar{
+  background: color-mix(in srgb, var(--accent) 28%, var(--bg-inset));
+}
+.cinema-stage__seg[data-state="active"] .cinema-stage__seg-bar::after{
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--accent) 80%, transparent) 50%,
+    transparent 100%);
+  background-size: 60% 100%;
+  background-repeat: no-repeat;
+  animation: cinema-seg-shimmer 2.6s linear infinite;
+}
+@keyframes cinema-seg-shimmer{
+  0%   { background-position: -60% 0 }
+  100% { background-position: 160% 0 }
+}
+.cinema-stage__seg-label{
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cinema-stage__seg[data-state="active"] .cinema-stage__seg-label{
+  color: var(--accent);
+}
+.cinema-stage__seg[data-state="done"]   .cinema-stage__seg-label{
+  color: color-mix(in srgb, var(--fg) 70%, transparent);
+}
+
+/* ─── PASS ACTIVITY (timeline moved in from left) ──────────────────── */
+.cinema-passes{
+  display: flex; flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg, 12px);
+  background: var(--bg);
+}
+.cinema-passes__head{
+  display: flex; align-items: baseline; gap: var(--s-2);
+}
+.cinema-passes__title{
+  margin: 0;
+  font-size: var(--t-sm);
+  font-weight: 650;
+  color: var(--fg);
+  letter-spacing: -0.005em;
+}
+.cinema-passes__hint{
+  flex: 1 1 auto;
+  font-size: var(--t-xs);
+  color: var(--fg-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cinema-passes__counter{
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+}
+.cinema-passes__counter:empty{ display: none }
+.cinema-passes__slot{
+  position: relative;
+  min-height: 80px;
+}
+/* While the timeline lives inside the cinema slot, tighten its left/right
+ * gutter so its step cards align with the cinema panel rhythm. */
+.timeline--in-cinema{
+  display: flex; flex-direction: column;
+  gap: 6px;
+  padding: 4px 0 0;
+}
+
+/* ─── LIVE SIGNALS ────────────────────────────────────────────────── */
+.cinema-signals{
+  display: flex; flex-direction: column;
+  gap: var(--s-2);
+}
+.cinema-signals__head{
+  display: flex; align-items: center;
+}
+.cinema-signals__title{
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+.cinema-signals__grid{
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--s-2);
+}
+.cinema-tile{
+  display: flex; flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md, 8px);
+  background: var(--bg);
+  position: relative;
+  overflow: hidden;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.cinema-tile::before{
+  /* Tiny accent stripe at the left edge — color-coded per tile kind. */
+  content: '';
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 3px;
+  background: color-mix(in srgb, var(--accent) 70%, transparent);
+  opacity: .8;
+}
+.cinema-tile[data-kind="tokens"]::before     { background: color-mix(in srgb, var(--accent) 70%, transparent) }
+.cinema-tile[data-kind="files"]::before      { background: color-mix(in srgb, #6dd5ff 70%, transparent) }
+.cinema-tile[data-kind="passes"]::before     { background: color-mix(in srgb, #b794f6 70%, transparent) }
+.cinema-tile[data-kind="discoveries"]::before{ background: color-mix(in srgb, #ffce7b 75%, transparent) }
+.cinema-tile__label{
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+.cinema-tile__value{
+  font-size: 22px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  transition: color var(--dur-fast) var(--ease);
+}
+.cinema-tile__sub{
+  font-size: var(--t-xs);
+  color: var(--fg-muted);
+  min-height: 1em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Discoveries tile — the honest tease. Lifecycle is exposed via the
+ * data-discoveries-state attribute on .cinema; the tile picks up color
+ * and a soft pulse that signals "this number may still change." */
+.cinema[data-discoveries-state="pending"] .cinema-tile[data-kind="discoveries"]{
+  border-color: color-mix(in srgb, #ffce7b 40%, var(--border));
+  background: color-mix(in srgb, #ffce7b 6%, var(--bg));
+}
+.cinema[data-discoveries-state="pending"] .cinema-tile[data-kind="discoveries"] .cinema-tile__value{
+  color: color-mix(in srgb, #ffce7b 50%, var(--fg));
+}
+.cinema[data-discoveries-state="refining"] .cinema-tile[data-kind="discoveries"]{
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+  animation: cinema-tile-pulse 1.8s ease-in-out infinite;
+}
+.cinema[data-discoveries-state="refining"] .cinema-tile[data-kind="discoveries"] .cinema-tile__value{
+  color: var(--accent);
+}
+.cinema[data-discoveries-state="final"] .cinema-tile[data-kind="discoveries"]{
+  border-color: color-mix(in srgb, var(--sev-praise, #4ade80) 45%, var(--border));
+  background: color-mix(in srgb, var(--sev-praise, #4ade80) 5%, var(--bg));
+}
+.cinema[data-discoveries-state="final"] .cinema-tile[data-kind="discoveries"] .cinema-tile__sub{
+  color: var(--sev-praise, #4ade80);
+  font-weight: 600;
+}
+@keyframes cinema-tile-pulse{
+  0%, 100%{ box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 18%, transparent) }
+  50%     { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent) }
+}
+
+/* ─── CURTAIN (honest "findings appear at the end") ──────────────── */
+.cinema-curtain{
+  display: flex; align-items: center; gap: var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-md, 8px);
+  background:
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--fg) 4%, transparent) 0%,
+      color-mix(in srgb, var(--fg) 2%, transparent) 100%);
+  border: 1px dashed color-mix(in srgb, var(--fg) 14%, transparent);
+}
+.cinema-curtain__icon{
+  flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+.cinema-curtain__body{ flex: 1 1 auto; min-width: 0 }
+.cinema-curtain__title{
+  margin: 0 0 2px;
+  font-size: var(--t-sm);
+  font-weight: 650;
+  color: var(--fg);
+}
+.cinema-curtain__hint{
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--fg-muted);
+  line-height: var(--lh-normal);
+}
+.cinema-curtain__stop{
+  flex-shrink: 0;
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--sev-critical) 55%, transparent);
+  background: color-mix(in srgb, var(--sev-critical) 6%, transparent);
+  color: var(--sev-critical);
+  font: inherit;
+  font-size: var(--t-xs);
+  font-weight: 650;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+.cinema-curtain__stop-icon{
+  width: 8px; height: 8px;
+  background: currentColor;
+  border-radius: 1px;
+  display: inline-block;
+}
+.cinema-curtain__stop:hover{
+  background: var(--sev-critical);
+  color: #fff;
+  transform: translateY(-1px);
+}
+.cinema-curtain__stop:active{ transform: translateY(0) }
+
+/* Narrow-pane adaptations for the cinema panel. */
+@container right (max-width: 520px){
+  .cinema{ padding: var(--s-3) var(--s-2) var(--s-4) }
+  .cinema-stage{ padding: var(--s-3) }
+  .cinema-stage__head{ flex-wrap: wrap }
+  .cinema-stage__timer{ margin-left: auto }
+  .cinema-stage__title{ font-size: 20px }
+  .cinema-stage__progress{ grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .cinema-signals__grid{ grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .cinema-curtain{ flex-wrap: wrap }
+  .cinema-curtain__stop{ width: 100% ; justify-content: center }
+}
+@container right (max-width: 360px){
+  .cinema-stage__progress{ grid-template-columns: minmax(0, 1fr) }
+  .cinema-signals__grid{ grid-template-columns: minmax(0, 1fr) }
+}
 `;

@@ -77,6 +77,16 @@ export class SummaryViewProvider implements vscode.WebviewViewProvider {
     this.rerender();
   }
 
+  /**
+   * Force a re-render. Used by callers that mutated state the view reads
+   * through deps (e.g. extension.ts after deleting a history entry — the
+   * history list is a deps.getHistory() pull, so the view has no other way
+   * to know it should refresh).
+   */
+  refresh() {
+    this.rerender();
+  }
+
   async refreshBranchInfo() {
     try {
       const [current, defaultBase] = await Promise.all([

@@ -5,6 +5,32 @@ All notable changes to **Claude Branch Reviewer** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] — 2026-05-21
+
+### Added
+- **Cinematic in-progress panel** — while a review runs, the right pane now renders a dedicated stage instead of an empty grid: phase eyebrow (`PHASE 3 OF 5`), elapsed timer, a four-segment progress bar (preparing → structural → specialists → critique), a live signals strip (tokens · files · passes · discoveries · elapsed) and the per-pass activity timeline. A "curtain" footer explains that findings stay hidden until critique finishes, so users aren't left wondering why nothing is appearing. The left rail auto-collapses on start and restores on terminal events.
+- **Discoveries lifecycle chip** — the new Discoveries signal evolves through `Pending self-critique` → `Refining now…` → `Critique complete`, so the count change after critique merges/drops is explained instead of feeling like findings disappeared.
+- **Token usage transparency** — every cost surface now shows a four-bucket breakdown (Fresh input · Cache creation · Cache reuse · Output):
+  - Cost-pill popover gets a "Where the compute goes" section + per-pass bucket columns.
+  - The sidebar's finished-review card grows a `Token usage · 95K · 78% reused from cache` block with a note explaining cache reuse is essentially free on a Claude subscription.
+  - History mini-cards carry a compact token chip (`95K · 78% cache`) with a rich tooltip showing the full four-bucket split + billed-compute estimate.
+- **History management** — recent reviews can now be tidied up without leaving the sidebar:
+  - Trash icon on each history card removes that single entry (silent — the row disappears immediately).
+  - "Clear all" button in the "Recent reviews" header wipes the whole workspace history after a confirmation modal.
+  - Deleting the cached "Last review" evicts it cleanly so the panel doesn't keep pointing at a result you just asked us to forget.
+- **Persisted metrics on results** — `ReviewResult` now carries `metrics` (aggregated token buckets, per-pass totals, duration) and the explore pass's `changeMap`, so reopening an old review from history re-renders the Files-changed section and the token breakdown without rerunning. Older cached results without these fields keep working — the new sections simply hide.
+
+### Changed
+- **No more USD in the UI** — pre-flight estimates, the cost-pill popover, the live log, the confirmation modal, the debug `Estimate Review Cost` output, and the sample-store dump all drop the dollar figure. Tokens + cache reuse % are the honest unit for subscription users; surfacing dollars implied a per-request bill that doesn't exist. The internal NDJSON telemetry still records `costUsd` for diagnostics.
+- **Estimator recalibrated against real session-reuse data** — coefficient schema bumped from v1 to v3. New runs use a cumulative cache model: after the first pass in a session, most subsequent input tokens come back as `cache_read` (≈10× cheaper than fresh input), matching what the Claude CLI actually reports. The structural pass's base prompt budget grew to account for tool-loaded file context. **Existing estimator samples from v0.4.x are discarded on first launch** so the regression refits to the new accounting.
+- **Cost-confirmation modal threshold raised** — the "this review is large" modal now fires at ~3M effective tokens by default (up from 200K). The 200K bar was tuned for the pre-cache model and was firing on routine reviews; the new threshold targets runs that would meaningfully bite into a 5-hour subscription window. The "don't ask again under N tokens" opt-out tiers were rescaled to match.
+- **Confirmation-modal copy softened** — was alarmist ("can eat a meaningful chunk of your usage limit"), now factual ("may use a noticeable share of your 5-hour window — fine to run, just worth a glance if you're close to your cap"). Reflects that a single large review is rarely a crisis.
+
+### Fixed
+- **Partial findings no longer leak during runs** — the right pane was emitting findings as they streamed in, breaking the "one clean reveal at the end" promise (critique would then drop or merge some, so users saw findings vanish). The cinematic panel holds the curtain until the run finishes.
+- **Live signals stay in sync** — the cinematic panel's tokens/files/discoveries chips now refresh on `passDone`, `findingAdded`, `consolidation`, `phaseStart` and `done`, so the counters track the activity timeline instead of lagging behind.
+- **Sidebar "Last review" pinned to a deleted entry** — deleting or clearing history while a result was cached left the sidebar showing it as the most recent review. Both flows now evict the cache so the UI matches storage.
+
 ## [0.4.0] — 2026-05-17
 
 ### Added

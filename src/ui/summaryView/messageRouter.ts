@@ -24,6 +24,8 @@ export function routeMessage(
     case 'discardPartial':  deps.discardPartial(); break;
     case 'export':          deps.exportReport(); break;
     case 'recall':          if (msg.id) deps.recallReview(msg.id); break;
+    case 'deleteHistory':   if (msg.id) deps.deleteHistoryEntry(msg.id); break;
+    case 'clearHistory':    deps.clearHistory(); break;
     case 'refreshBranches': ctx.refreshBranchInfo(); break;
   }
 }

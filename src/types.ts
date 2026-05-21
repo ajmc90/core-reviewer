@@ -188,6 +188,41 @@ export interface ReviewResult {
   findings: Finding[];
   passesRun: string[];
   durationMs: number;
+  /**
+   * Per-file blast-radius classification produced by the explore pass.
+   * Optional because (a) the field was added after launch — older cached
+   * results predate it — and (b) some abbreviated review modes may skip the
+   * explore pass entirely. Carried on ReviewResult so the panel can re-show
+   * the "Files changed" section when a cached/historical result is reopened
+   * (without this field, the section only renders during a live run, since
+   * the data otherwise only lives on the in-memory event bus).
+   */
+  changeMap?: ChangeMapEntry[];
+  /**
+   * Aggregated token usage for the run — fresh / cache_creation / cache_read /
+   * output buckets, total, and per-pass totals. Optional because (a) it was
+   * added after launch — older cached results predate it — and (b) some
+   * partial/cancelled runs may not emit a metrics summary. The summary view
+   * uses these to show "where the compute went" so users see cache reuse
+   * working for them.
+   */
+  metrics?: ReviewMetricsForResult;
+}
+
+/**
+ * Slim copy of orchestrator's ReviewMetricsSummary, carried on ReviewResult so
+ * it can be serialized into history and re-rendered when the user reopens an
+ * old review. Keeps only the post-run aggregate fields (no per-pass buckets —
+ * those stay in the sample store for the estimator).
+ */
+export interface ReviewMetricsForResult {
+  totalTokens: number;
+  totalFreshInputTokens: number;
+  totalCacheCreationTokens: number;
+  totalCacheReadTokens: number;
+  totalOutputTokens: number;
+  perPassTokens: Record<string, number>;
+  totalDurationMs: number;
 }
 
 /**

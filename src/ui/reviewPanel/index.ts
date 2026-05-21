@@ -375,7 +375,7 @@ export class ReviewPanel {
     // workspace learn its own correction factor from its own runs.
     const sampleStore = new SampleStore(this.extensionContext);
     const { samples } = sampleStore.getCalibratedSamples(1);
-    let calibration: { durationFactor: number; costFactor: number; sampleCount: number } | undefined;
+    let calibration: { durationFactor: number; tokenFactor: number; sampleCount: number } | undefined;
     if (samples.length > 0) {
       const rows = samples.map((s) => {
         const predicted = estimateReviewCost({
@@ -389,13 +389,13 @@ export class ReviewPanel {
         return {
           sample: s,
           predictedDurationMs: predicted.estimatedDurationSec * 1000,
-          predictedUsd: predicted.centralUsd,
+          predictedTokens: predicted.centralTokens,
         };
       });
       const fit = fitRegression(rows);
       calibration = {
         durationFactor: fit.durationFactor,
-        costFactor: fit.costFactor,
+        tokenFactor: fit.tokenFactor,
         sampleCount: fit.sampleCount,
       };
     }

@@ -39,6 +39,13 @@ export async function recordHistory(
     return acc;
   }, {});
   const id = `${r.summary.baseBranch}|${r.summary.branch}|${Date.parse(r.summary.generatedAt) || Date.now()}`;
+  // Token chip on history cards — copied from the ReviewResult.metrics carrier.
+  // Old results without metrics show no chip; the renderer hides it cleanly.
+  const m = r.metrics;
+  const totalTokens = m?.totalTokens;
+  const cacheReusePct = m && m.totalTokens > 0
+    ? Math.round((m.totalCacheReadTokens / m.totalTokens) * 100)
+    : undefined;
   const entry: HistoryEntry = {
     id,
     baseBranch: r.summary.baseBranch,
@@ -49,6 +56,12 @@ export async function recordHistory(
     major: sev.major || 0,
     finishedAt: Date.parse(r.summary.generatedAt) || Date.now(),
     durationMs: r.durationMs,
+    totalTokens,
+    cacheReusePct,
+    freshInputTokens: m?.totalFreshInputTokens,
+    cacheCreationTokens: m?.totalCacheCreationTokens,
+    cacheReadTokens: m?.totalCacheReadTokens,
+    outputTokens: m?.totalOutputTokens,
   };
   // Keep the most recent entry per (base, head) pair.
   const existing = loadHistory(state);
@@ -76,4 +89,36 @@ export function loadHistoryResult(state: vscode.Memento, id: string): ReviewResu
     r.summary.overallVerdict = normalizeVerdict(r.summary.overallVerdict);
   }
   return r;
+}
+
+/**
+ * Remove a single history entry: drops it from the index and deletes the
+ * keyed ReviewResult blob. Returns the updated history (so callers can
+ * refresh the view without a separate load). No-op if the id doesn't exist
+ * — callers (UI) can race with the user clicking twice; we stay silent on
+ * second click rather than throwing.
+ */
+export async function deleteHistoryEntry(
+  state: vscode.Memento,
+  id: string,
+): Promise<HistoryEntry[]> {
+  const existing = loadHistory(state);
+  const next = existing.filter((e) => e.id !== id);
+  if (next.length === existing.length) return existing;
+  await state.update(HISTORY_RESULT_PREFIX + id, undefined);
+  await state.update(HISTORY_KEY, next);
+  return next;
+}
+
+/**
+ * Drop the entire history for this workspace: deletes every keyed
+ * ReviewResult blob plus the index. Scoped to workspaceState so other
+ * workspaces' histories are untouched.
+ */
+export async function clearAllHistory(state: vscode.Memento): Promise<void> {
+  const existing = loadHistory(state);
+  for (const e of existing) {
+    await state.update(HISTORY_RESULT_PREFIX + e.id, undefined);
+  }
+  await state.update(HISTORY_KEY, undefined);
 }

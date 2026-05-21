@@ -20,6 +20,18 @@ export const COST_PILL_CSS = String.raw`
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease;
 }
+/* Inline variant — used when the pill lives in the run-card top meta row
+ * (alongside the passes chip) instead of as a standalone block. Drops the
+ * margin + self-center that would push the pill onto its own row, and
+ * pushes it to the right edge so the layout reads "left: what · right: cost". */
+.cost-pill--inline{
+  align-self: auto;
+  margin: 0 0 0 auto;
+  padding: 3px 9px;
+  /* The hint chevron is redundant once the pill sits next to chips of the
+   * same size — visual noise. Drop it for the inline variant. */
+}
+.cost-pill--inline .cost-pill__hint{ display: none }
 .cost-pill:hover{
   background: color-mix(in srgb, var(--fg) 8%, transparent);
 }
@@ -142,6 +154,33 @@ export const COST_PILL_CSS = String.raw`
 .cost-breakdown__range{
   margin-top: var(--s-2);
   color: var(--fg-subtle);
+}
+.cost-breakdown__section-title{
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--fg-subtle);
+  margin-bottom: var(--s-1);
+}
+.cost-breakdown__section-title--gap{ margin-top: var(--s-3) }
+.cost-breakdown__buckets{
+  width: 100%; border-collapse: collapse;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: var(--s-2);
+}
+.cost-breakdown__buckets td{
+  padding: 3px 6px;
+  border-bottom: 1px dashed color-mix(in srgb, var(--border) 50%, transparent);
+}
+.cost-breakdown__buckets tr:last-child td{ border-bottom: 0 }
+.cost-breakdown__buckets td.bucket-label{ color: var(--fg-subtle); text-align: left }
+.cost-breakdown__buckets td.bucket-val{ text-align: right; width: 28% }
+.cost-breakdown__buckets td.bucket-pct{
+  text-align: right;
+  width: 18%;
+  color: var(--fg-subtle);
+  font-size: 10px;
 }
 .cost-breakdown__factors{
   margin: var(--s-2) 0 0; padding-left: 18px;

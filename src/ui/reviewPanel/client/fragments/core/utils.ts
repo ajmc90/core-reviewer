@@ -81,14 +81,13 @@ export const UTILS = `
     return { kind: 'streamText' };
   }
 
-  /** Parse a telemetry line like "$0.4943  in=480709 (cache 94%)  out=3349  63.4s  tools=2".
+  /** Parse a telemetry line like "in=480709 (cache 94%)  out=3349  63.4s  tools=2".
    * Best-effort — missing fields stay undefined and the renderer hides chips
    * for absent values rather than printing 0/?. */
   function parseTelemetryLine(s){
     s = String(s||'');
     const out = {};
     let m;
-    if ((m = /\\$([0-9]+\\.[0-9]+)/.exec(s))) out.usd = parseFloat(m[1]);
     if ((m = /in=([0-9]+)/.exec(s))) out.inTokens = parseInt(m[1], 10);
     if ((m = /out=([0-9]+)/.exec(s))) out.outTokens = parseInt(m[1], 10);
     if ((m = /cache\\s+([0-9]+)%/.exec(s))) out.cachePct = parseInt(m[1], 10);

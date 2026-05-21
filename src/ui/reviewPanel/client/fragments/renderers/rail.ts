@@ -46,12 +46,16 @@ export const RAIL = `
     passWrap.textContent = passText;
     passWrap.title = passText;
     // Counters — match bumpCounter: skip dismissed + critique-decisioned rows
-    // so the rail and the top-right strip never disagree.
+    // so the rail and the top-right strip never disagree. Also kept at zero
+    // while the review is running so the rail stays in sync with the sealed
+    // header strip (critique can still drop / merge findings).
     const counts = {critical:0, major:0, minor:0, nit:0};
-    for (const f of state.findings){
-      if (f.dismissed) continue;
-      if (f.decision === 'drop' || f.decision === 'merge') continue;
-      if (counts[f.severity] != null) counts[f.severity]++;
+    if (!state.isRunning){
+      for (const f of state.findings){
+        if (f.dismissed) continue;
+        if (f.decision === 'drop' || f.decision === 'merge') continue;
+        if (counts[f.severity] != null) counts[f.severity]++;
+      }
     }
     $('#rail-c-critical').textContent = counts.critical;
     $('#rail-c-major').textContent    = counts.major;

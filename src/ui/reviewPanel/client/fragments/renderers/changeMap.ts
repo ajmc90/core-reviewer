@@ -13,6 +13,10 @@ export const CHANGE_MAP = `
     if (!root) return;
     const entries = state.changeMap || [];
     if (entries.length === 0){ root.hidden = true; return; }
+    // While a review is running we keep the right pane focused on the live
+    // cinematic panel — the changeMap (which is a finding-adjacent surface)
+    // would compete with that view. It reveals once the run finishes.
+    if (state.isRunning){ root.hidden = true; return; }
     root.hidden = false;
     const collapsed = !!state.changeMapCollapsed;
     root.classList.toggle('changemap--collapsed', collapsed);

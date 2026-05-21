@@ -90,48 +90,23 @@ export const RUN_CARD = `
     else msgEl.removeAttribute('data-tone');
   }
 
-  /** Idle/ready chips: branches · passes. */
-  function buildIdleChips({ hasBase, hasHead, sameBranch, passActive }){
-    const chips = [];
-
-    // Branches chip
-    if (hasBase && hasHead && !sameBranch){
-      const ariaLabel = tMsg('run.chipBranchesAria', { head: state.selectedHead, base: state.selectedBase });
-      chips.push(
-        '<span class="run-chip" data-tone="branches" title="'+escAttr(ariaLabel)+'" aria-label="'+escAttr(ariaLabel)+'">' +
-          '<span class="run-chip__icon" aria-hidden="true">⎇</span>' +
-          '<span class="run-chip__val">'+esc(state.selectedHead)+' ← '+esc(state.selectedBase)+'</span>' +
-        '</span>'
-      );
-    } else {
-      chips.push(
-        '<span class="run-chip" data-tone="branches" data-empty="1">' +
-          '<span class="run-chip__icon" aria-hidden="true">⎇</span>' +
-          '<span class="run-chip__val">'+esc(tMsg('run.chipBranchesNone'))+'</span>' +
-        '</span>'
-      );
-    }
-
-    // Passes chip
+  /** Idle/ready chip: passes only. The branches chip was removed — that
+   *  info already lives in the panel header pill and in the picker section
+   *  above, and surfacing it here was duplicate noise that ate a row of
+   *  vertical space in a sticky card. */
+  function buildIdleChips(_args){
     const activeCount = Object.values(state.passes).filter(Boolean).length;
     if (activeCount > 0){
       const text = activeCount === 1 ? tMsg('run.chipPassesOne') : tMsg('run.chipPasses', { count: activeCount });
-      chips.push(
-        '<span class="run-chip" data-tone="passes">' +
-          '<span class="run-chip__icon" aria-hidden="true">▣</span>' +
-          '<span class="run-chip__val">'+esc(text)+'</span>' +
-        '</span>'
-      );
-    } else {
-      chips.push(
-        '<span class="run-chip" data-tone="passes" data-empty="1">' +
-          '<span class="run-chip__icon" aria-hidden="true">▣</span>' +
-          '<span class="run-chip__val">'+esc(tMsg('run.chipNoPasses'))+'</span>' +
-        '</span>'
-      );
+      return '<span class="run-chip" data-tone="passes">' +
+        '<span class="run-chip__icon" aria-hidden="true">▣</span>' +
+        '<span class="run-chip__val">'+esc(text)+'</span>' +
+      '</span>';
     }
-
-    return chips.join('');
+    return '<span class="run-chip" data-tone="passes" data-empty="1">' +
+      '<span class="run-chip__icon" aria-hidden="true">▣</span>' +
+      '<span class="run-chip__val">'+esc(tMsg('run.chipNoPasses'))+'</span>' +
+    '</span>';
   }
 
   /** Running chips: phase progress + findings count + elapsed time. */

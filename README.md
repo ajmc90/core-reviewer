@@ -31,8 +31,9 @@ No API key. No extra cost. Just your existing Claude subscription.
 - **🧪 Self-critique audit trail** — critique tags every prior finding **keep / revise / drop / merge** with a reason. Dropped/merged ones live under a **Revised** chip instead of vanishing.
 - **📍 Pinpoint anchoring** — every finding maps to `file:start-end`; one click jumps to the range. Gutter markers + hover included.
 - **🧠 Shows its work** — title, reasoning, open questions, alternatives, evidence quotes and a suggested fix per finding.
-- **💰 Pre-flight cost estimate** — a cost pill shows projected **tokens · wall-clock · USD ref** for *this* diff with *these* passes. A `cold / partial / calibrated` badge tells you how trustworthy it is, and a confirmation modal blocks accidental >200K-token runs.
+- **💰 Honest pre-flight estimate** — a cost pill shows projected **tokens · wall-clock** for *this* diff with *these* passes, split into a four-bucket breakdown (`fresh · cache creation · cache reuse · output`). A `cold / partial / calibrated` badge tells you how trustworthy it is, and a confirmation modal only fires for runs that would actually bite into your subscription window (≈3M effective tokens). No dollar figure — subscription users don't pay per token, so surfacing one would be misleading.
 - **📈 Self-calibrating** — every pass records real telemetry; after 5+ runs a per-workspace regression replaces cold-start heuristics so estimates tighten for *your* repo + *your* machine.
+- **🎬 Cinematic run experience** — while a review runs the right pane becomes a dedicated stage: phase eyebrow, elapsed timer, four-segment progress bar, a live signals strip (tokens · files · passes · discoveries · elapsed) and the per-pass activity timeline. Findings stay sealed behind a curtain until critique finishes — no flicker of findings that critique would later drop or merge.
 - **♻ Session reuse** — passes share a Claude CLI session (`--session-id` / `--resume`), reusing the prompt cache and cutting review cost ~60-70% on large diffs.
 - **🌿 Branch freshness gate** — one-click ff-only **Pull** for base + head, and a pre-flight check that flags stale branches (local behind upstream, head behind base, last fetch > 6h) with an inline banner. When the cost-confirm modal already fires the warnings ride inside it; otherwise a small dedicated modal offers *Pull then review* / *Review anyway* — never two interrupts back to back.
 - **⏸ Pause, resume & retry** — failed or cancelled reviews snapshot themselves; one-click Resume with per-pass Retry.
@@ -80,15 +81,16 @@ The panel is a drag-resizable two-pane layout with a collapsible left rail and a
 - **Branch picker** — local + remote branches with author / subject / age, fetch & prune in one click, **Pull** to fast-forward both selected branches from their upstreams (without checkout — safe to run from any branch), ahead-behind counter, SSH-passphrase prompts handled inline. **Locate** clears the filter and scrolls to the selected base + head in long branch lists. A staleness banner surfaces when the local base is behind its upstream, the head is behind its upstream, the head is behind the base (rebase nudge), or the last `git fetch` was more than 6 hours ago — with inline *Pull now* / *Fetch* / *Dismiss*.
 - **Analysis passes** — pill checkboxes grouped by phase, with presets (*fast*, *deep*, *security focus*, *performance focus*, *accessibility focus*). Selection persists across sessions.
 - **Advanced Options** — inline `fast / balanced / deep / obsessive` depth picker, *Session reuse* toggle, *Developer diagnostics* toggle. Each change writes through to `settings.json` and re-runs the cost estimate.
-- **Cost pill + confirm modal** — `~95K tokens · ~6 min · $0.45 ref` with a `cold / partial / calibrated` badge; click for a per-pass breakdown. Estimates above ~200K tokens open a confirmation modal with files / lines / driving factors and a "don't ask again under N tokens" opt-out. When the branches are also stale at the moment you hit RUN, the modal grows a second amber callout listing the staleness reasons and gains a *Pull, then run* footer button — one decision, two concerns.
-- **Live activity** — per-pass timeline (queued → running → done), streaming snippet of Claude's current thinking, inline Retry / Skip / Stop on failure, and a `◆ in=42K (cache 78%) out=1.2K · $0.012 · 8.3s` line per completed pass. Each telemetry chip carries a tooltip explaining the metric and showing the underlying numbers (input/output split, cache hit ratio, CLI-vs-wall time, tool names).
+- **Cost pill + confirm modal** — `~95K tokens · ~6 min` with a `cold / partial / calibrated` badge; click for a "Where the compute goes" popover that splits the estimate into four buckets (Fresh input · Cache creation · Cache reuse · Output) and a per-pass column breakdown. Estimates above ~3M effective tokens open a confirmation modal with files / lines / driving factors and a "don't ask again under N tokens" opt-out. When the branches are also stale at the moment you hit RUN, the modal grows a second amber callout listing the staleness reasons and gains a *Pull, then run* footer button — one decision, two concerns.
+- **Cinematic in-progress stage** — while a review runs, the right pane swaps the findings grid for a dedicated stage: phase eyebrow (`PHASE 3 OF 5`), elapsed timer, a four-segment progress bar (preparing → structural → specialists → critique), a live signals strip (Tokens · Files · Passes · Discoveries · Elapsed) and the per-pass activity timeline. A "Findings will reveal here" curtain explains why nothing is appearing yet — critique can drop or merge findings, so the panel waits for the final, clean list. The left rail auto-collapses on start and restores when the run ends. The **Discoveries** chip evolves through `Pending self-critique` → `Refining now…` → `Critique complete`, so the count change after critique merges/drops is explained instead of feeling like findings disappeared.
+- **Live activity** — per-pass timeline (queued → running → done), streaming snippet of Claude's current thinking, inline Retry / Skip / Stop on failure, and a `◆ in=42K (cache 78%) out=1.2K · 8.3s` line per completed pass. Each telemetry chip carries a tooltip explaining the metric and showing the underlying numbers (input/output split, cache hit ratio, CLI-vs-wall time, tool names).
 - **Change map** — the explore pass classifies each changed file (`new-feature`, `refactor`, `bugfix`, `migration`, `config`, `deps`, `test`, `docs`, `style`) with a blast-radius badge, surfaced above the findings grid.
 - **Executive summary** — verdict, risk score, top concerns, strengths — emitted on completion.
 - **Findings grid + filters** — Problem ↔ Solution cards with severity ribbon, category badge, jump-to-code, apply fix, ask follow-up, dismiss/restore, and a per-card EN/ES translation chip. Filter by severity (critical / major / minor / nit / **praise** / silenced / **revised**), category, or free-text search. *Praise* surfaces what the diff did well; *Revised* surfaces critique's audit trail.
 
 ### Sidebar dashboard
 
-The activity-bar view is the always-visible companion to the panel: idle / running / paused / failed / done state pill, a live progress card with phase fraction + findings count + elapsed time + Cancel, a paused-review banner with Resume / Discard (flagged when the paused review is on a different branch), the last review's verdict + risk + summary + Export Report, and a history of mini-cards (one per `(base, head)` pair, verdict-tinted strip on the left, up to 5) — click any to rehydrate.
+The activity-bar view is the always-visible companion to the panel: idle / running / paused / failed / done state pill, a live progress card with phase fraction + findings count + elapsed time + Cancel, a paused-review banner with Resume / Discard (flagged when the paused review is on a different branch), the last review's verdict + risk + summary + Export Report — now with a **Token usage** card that shows the four-bucket breakdown (Fresh input · Cache creation · Cache reuse · Output) and the cache-reuse percentage so you see how much of the compute was effectively free — and a history of mini-cards (one per `(base, head)` pair, verdict-tinted strip on the left, up to 5) — click any to rehydrate. Each card carries a compact `95K · 78% cache` token chip (full breakdown on hover), a trash icon to delete that single entry, and the "Recent reviews" header has a **Clear all** button (with confirmation) to wipe the workspace history at once.
 
 > **Keyboard:** `Cmd/Ctrl + Alt + R` starts a review.
 
@@ -136,22 +138,22 @@ Critique emits a decision for every prior finding — **keep**, **revise** (word
 
 ## Cost estimate & calibration
 
-Before you press RUN, the panel preflights the diff (`git diff base...head`) and estimates the cost of *this* diff with *these* passes at *this* depth. The cost pill shows projected **tokens · wall-clock · USD ref** with a confidence badge:
+Before you press RUN, the panel preflights the diff (`git diff base...head`) and estimates the cost of *this* diff with *these* passes at *this* depth. The cost pill shows projected **tokens · wall-clock** with a confidence badge:
 
 - `cold` — no samples yet, hardcoded coefficients.
 - `partial` — 1-4 prior runs, not enough for the regression.
 - `calibrated` — 5+ runs; a per-workspace multiplicative correction (clamped 0.4×–2.5×, MAPE-tracked) replaces the cold-start coefficients.
 
-Click the pill for a per-pass breakdown with low / high / worst-case range and the factors driving the estimate. When the headline tokens cross **200K**, RUN opens a confirmation modal with a "don't ask again under N tokens" opt-out that bumps your threshold to the next clean tier (250K / 500K / 1M / 2M / 5M).
+Click the pill for a **Where the compute goes** popover that splits the estimate into four buckets (Fresh input · Cache creation · Cache reuse · Output) with a per-pass column table, the low / high / worst-case range, and the factors driving the estimate. No USD figure — on a Claude subscription you don't pay per token, and cache reuse (typically 60-80% of the total) is essentially free between passes. When the headline tokens cross **~3M effective tokens** — the threshold where a single review would visibly bite into a 5-hour subscription window — RUN opens a confirmation modal with a "don't ask again under N tokens" opt-out that bumps your threshold to the next clean tier.
 
 <details>
 <summary>How the estimator works</summary>
 
-The model accounts for per-pass base prompt (system + JSON contract + instructions), diff context (raw for structural, enriched for the rest), output tokens scaled by depth and by the running prior-findings count, the cache-reuse curve when session reuse is on (`~min(0.85, 0.4 + 0.07·N)` hit ratio at pass N), Haiku-vs-Opus routing overhead, and a variance band (low ×0.7, high ×1.5, worst-case ×2.5).
+The model uses a **cumulative session cache**: pass 1 in a session pays its full input as fresh tokens; subsequent passes have most of their input return as `cache_read` (≈10× cheaper than fresh), matching what the Claude CLI actually reports back. It accounts for per-pass base prompt (system + JSON contract + instructions, plus tool-loaded file context on the structural pass), diff context (raw for structural, enriched for the rest), output tokens scaled by depth and by the running prior-findings count, Haiku-vs-Opus routing overhead, and a variance band (low ×0.7, high ×1.5, worst-case ×2.5).
 
-Every completed pass emits a telemetry record (token buckets, cost, cache split, model breakdown, retries, durations) — `[telemetry]` NDJSON in the output channel plus a ◆ line in the live log. End-of-review aggregates into a sample stored in **workspaceState** (preferred) and **globalState** (fallback). A schema version on each sample drops stale data when coefficients change.
+Every completed pass emits a telemetry record (four token buckets, cost, cache split, model breakdown, retries, durations) — `[telemetry]` NDJSON in the output channel plus a ◆ line in the live log. End-of-review aggregates into a sample stored in **workspaceState** (preferred) and **globalState** (fallback). A schema version on each sample drops stale data when coefficients change — v0.5.0 bumps the schema to v3, so samples from earlier versions are discarded and the regression refits to the new cumulative-cache accounting.
 
-**Debug commands**: `Estimate Review Cost (Debug)` prints the full estimator output without running anything; `Dump Estimator Samples (Debug)` shows what the regression is fitting.
+**Debug commands**: `Estimate Review Cost (Debug)` prints the full estimator output (with the four-bucket breakdown per pass) without running anything; `Dump Estimator Samples (Debug)` shows what the regression is fitting, including the cache-reuse percentage of each sample.
 
 </details>
 
@@ -449,7 +451,7 @@ Package as a `.vsix`:
 
 ```bash
 pnpm run package
-code --install-extension claude-branch-reviewer-0.4.0.vsix
+code --install-extension claude-branch-reviewer-0.5.0.vsix
 ```
 
 > **vsce + pnpm quirk:** `vsce publish` invokes `npm ls` under the hood and trips over pnpm's symlinked `node_modules` layout, even though `vsce package` works fine. Package first, then publish the produced `.vsix` explicitly: `npx vsce publish --packagePath claude-branch-reviewer-<version>.vsix`. See [RELEASE.md](RELEASE.md) for the full publish flow.

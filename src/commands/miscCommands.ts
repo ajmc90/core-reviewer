@@ -112,15 +112,15 @@ export function registerMiscCommands(rt: ExtensionRuntime): vscode.Disposable[] 
       rt.log(`[estimate] base=${base} head=${head} files=${stat.filesChanged} +${stat.insertions}/-${stat.deletions}`);
       rt.log(`[estimate] depth=${depth} sessionReuse=${useSessionReuse} passes=${passes.length}`);
       rt.log(`[estimate] central=${est.centralTokens.toLocaleString()} tokens  (range ${est.lowTokens.toLocaleString()}–${est.highTokens.toLocaleString()})`);
-      rt.log(`[estimate] USD reference: $${est.centralUsd.toFixed(4)} (low $${est.lowUsd.toFixed(4)}, high $${est.highUsd.toFixed(4)}, worst $${est.worstCaseUsd.toFixed(4)})`);
+      rt.log(`[estimate] buckets: fresh=${est.totalFreshInputTokens.toLocaleString()}  cacheCreation=${est.totalCacheCreationTokens.toLocaleString()}  cacheReuse=${est.totalCacheReadTokens.toLocaleString()}  output=${est.totalOutputTokens.toLocaleString()}`);
       rt.log(`[estimate] duration: ~${est.estimatedDurationSec}s`);
       rt.log(`[estimate] confidence: ${est.confidence}  samples: workspace=${counts.workspace} global=${counts.global}`);
       for (const f of est.factors) rt.log(`[estimate]   factor: ${f}`);
       for (const p of est.byPass) {
-        rt.log(`[estimate]   ${p.pass.padEnd(12)} ~${p.tokens.toLocaleString().padStart(7)} tok  $${p.usdReference.toFixed(4)}`);
+        rt.log(`[estimate]   ${p.pass.padEnd(12)} ~${p.tokens.toLocaleString().padStart(8)} tok  (fresh ${p.freshInputTokens.toLocaleString()} · cacheC ${p.cacheCreationTokens.toLocaleString()} · cacheR ${p.cacheReadTokens.toLocaleString()} · out ${p.outputTokens.toLocaleString()})`);
       }
 
-      const summary = `~${(est.centralTokens / 1000).toFixed(0)}K tokens  •  ~${Math.round(est.estimatedDurationSec / 60)} min  •  $${est.centralUsd.toFixed(2)} ref`;
+      const summary = `~${(est.centralTokens / 1000).toFixed(0)}K tokens  •  ~${Math.round(est.estimatedDurationSec / 60)} min`;
       vscode.window.showInformationMessage(`Estimate: ${summary}  (see Output channel for breakdown)`);
     }),
     // Debug command: dump the current sample store contents to the output
@@ -132,7 +132,8 @@ export function registerMiscCommands(rt: ExtensionRuntime): vscode.Disposable[] 
       rt.log(`[samples] counts: workspace=${counts.workspace} global=${counts.global} usingScope=${scope}`);
       for (const s of samples) {
         const dur = s.totalDurationMs ? `${Math.round(s.totalDurationMs / 1000)}s` : '?';
-        rt.log(`[samples] ${new Date(s.at).toISOString()}  $${s.totalUsd.toFixed(4)}  ${s.totalTokens.toLocaleString()} tok  ${dur}  ${s.actualFindingsCount} findings  depth=${s.depth}  sessions=${s.useSessionReuse}`);
+        const cachePct = s.totalTokens > 0 ? Math.round((s.totalCacheReadTokens / s.totalTokens) * 100) : 0;
+        rt.log(`[samples] ${new Date(s.at).toISOString()}  ${s.totalTokens.toLocaleString()} tok (cache ${cachePct}%)  ${dur}  ${s.actualFindingsCount} findings  depth=${s.depth}  sessions=${s.useSessionReuse}`);
       }
       vscode.window.showInformationMessage(`Samples: workspace=${counts.workspace} global=${counts.global} (see Output channel)`);
     }),

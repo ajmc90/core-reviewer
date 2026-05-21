@@ -19,10 +19,13 @@
  * than settings.json because it's a UX nudge, not a project config.
  */
 export const CONFIRM_RUN = `
-  // Default token threshold above which we ask for confirmation. Roughly
-  // 30-40% of a typical 5-hour Pro subscription window — large enough that a
-  // user should pause and look at the estimate before committing.
-  const CONFIRM_THRESHOLD_TOKENS_DEFAULT = 200000;
+  // Default token threshold above which we ask for confirmation. Calibrated
+  // against the v3 cumulative-cache estimator: a typical deep review on a
+  // small repo lands around 600-700K tokens (~6% of a 5-hour Pro window).
+  // We only want to prompt for confirmation on runs that are unusually large
+  // by comparison — roughly 3M tokens (~25% of a 5-hour window) — so day-to-
+  // day reviews never trigger the modal.
+  const CONFIRM_THRESHOLD_TOKENS_DEFAULT = 3000000;
 
   function dispatchStartReview(passesOverride){
     const passes = passesOverride || Object.assign({}, state.passes);
@@ -63,9 +66,16 @@ export const CONFIRM_RUN = `
       dispatchStartReview();
       return;
     }
+    // Persisted threshold migration: thresholds saved before the v3 estimator
+    // recalibration were tuned to the OLD model (which under-estimated 5-8×)
+    // and would now fire the modal on every routine review. Treat any saved
+    // value below 3M as stale and fall back to the new default.
     const persisted = (vscode.getState && vscode.getState()) || {};
-    const userThreshold = typeof persisted.costConfirmThreshold === 'number'
+    const savedThreshold = typeof persisted.costConfirmThreshold === 'number'
       ? persisted.costConfirmThreshold
+      : null;
+    const userThreshold = (savedThreshold != null && savedThreshold >= CONFIRM_THRESHOLD_TOKENS_DEFAULT)
+      ? savedThreshold
       : CONFIRM_THRESHOLD_TOKENS_DEFAULT;
     if (est.centralTokens < userThreshold){
       dispatchStartReview();
@@ -85,8 +95,10 @@ export const CONFIRM_RUN = `
   }
 
   // Snap an estimated token count up to the next "round" threshold so the
-  // suppression preference reads naturally. Tiers double-ish each step.
-  const CONFIRM_TIERS = [100000, 250000, 500000, 1000000, 2000000, 5000000, 10000000];
+  // suppression preference reads naturally. Tiers ~double each step. Range
+  // matches the v3 estimator: the modal only fires for very large runs
+  // (>3M), so the lowest tier is 3M (one above the default threshold).
+  const CONFIRM_TIERS = [3000000, 5000000, 8000000, 12000000, 20000000];
   function nextCleanThresholdTier(tokens){
     for (const t of CONFIRM_TIERS) if (t > tokens) return t;
     // Past the largest tier — let the user run anything (effectively disable

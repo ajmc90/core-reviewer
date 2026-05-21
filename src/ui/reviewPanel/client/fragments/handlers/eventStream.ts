@@ -12,6 +12,32 @@
  */
 export const EVENT_STREAM = `
   /**
+   * Discoveries known so far during a run. Delegates to discoveriesSoFar()
+   * in rightPaneState.ts so the eventStream's lifecycle decisions
+   * (idle → pending → refining → final) use the SAME number the user sees
+   * on the cinematic tile — otherwise the chip could read 'pending critique'
+   * even after critique has refilled the buffer.
+   */
+  function rawDiscoveriesCount(){
+    return discoveriesSoFar();
+  }
+
+  /**
+   * Restore the left-pane collapse state to what it was BEFORE the auto-
+   * collapse-on-start kicked in. Called from every terminal event so the
+   * user's prior preference (collapsed-by-choice or expanded-by-choice) wins
+   * once the cinematic right-pane panel is no longer the focus.
+   */
+  function restoreAutoCollapse(){
+    if (state.autoCollapseSnapshot === null) return;
+    const prior = !!state.autoCollapseSnapshot;
+    state.autoCollapseSnapshot = null;
+    if (state.leftCollapsed === prior) return;
+    state.leftCollapsed = prior;
+    applyCollapsed();
+  }
+
+  /**
    * After a terminal event (cancelled/paused), any step still in 'running'
    * was the pass that was mid-flight when the user stopped — its passDone /
    * passError never arrived. Without this, the timeline shows the pass stuck
@@ -39,7 +65,20 @@ export const EVENT_STREAM = `
       state.changeMap = []; state.consolidation = null; state.conditionalSkips = {};
       state.pendingByPass.clear();
       state.runStartedAt = e.at; state.currentPhase = null;
+      state.discoveriesPhase = 'idle';
       $('#summary').hidden = true;
+      // Auto-collapse the left pane to the rail — the cinematic right panel
+      // takes over the show during the run. We snapshot the prior value so we
+      // can restore it on the terminal event (done/paused/cancelled).
+      if (state.autoCollapseSnapshot === null){
+        state.autoCollapseSnapshot = !!state.leftCollapsed;
+      }
+      if (!state.leftCollapsed){
+        state.leftCollapsed = true;
+        applyCollapsed();
+        // intentionally NOT calling persist() — the auto-collapse is ephemeral
+        // and we restore it on the terminal event below.
+      }
       bumpCounter(); renderFindings(); renderTimeline(); renderBranchPicker(); renderResumeBanner(); renderChangeMap();
       appendLive('info', tMsg('log.reviewStarted', {head: e.headBranch, base: e.baseBranch}), 'review');
     } else if (e.kind === 'context'){
@@ -114,8 +153,11 @@ export const EVENT_STREAM = `
       // pass is complete. Holding them back during the pass avoids the
       // "appears then vanishes" effect when consolidation collapses duplicates.
       flushPendingPass(e.pass);
+      // Pass count + discoveries count both advanced — keep the cinematic
+      // panel in sync without waiting for the 1s tick.
       renderTimeline();
       renderRunCard();
+      renderRightPaneState();
       appendLive('info', 'done · '+e.findingCount+' findings in '+(Math.round(e.durationMs/100)/10)+'s', e.pass);
     } else if (e.kind === 'passError'){
       const existing = state.steps.get(e.pass) || {};
@@ -154,11 +196,17 @@ export const EVENT_STREAM = `
       state.isRunning = false;
       state.runStartedAt = null; state.currentPhase = null;
       if (state.stopWatchdog){ clearTimeout(state.stopWatchdog); state.stopWatchdog = null; }
+      restoreAutoCollapse();
+      // bumpCounter needs to be re-run now that state.isRunning is false so
+      // the header severity chips reflect whatever findings got flushed.
+      bumpCounter();
       setVerdict('needs-changes', tMsg('panel.verdictPaused'));
       renderBranchPicker();
       renderTimeline();
       renderResumeBanner();
       renderRunCard();
+      renderFindings();
+      renderChangeMap();
       renderRightPaneState();
       renderCostPill();
       appendLive('warn', tMsg('log.reviewPaused', {reason: e.reason}), 'review');
@@ -188,6 +236,21 @@ export const EVENT_STREAM = `
         // No pass tag (shouldn't happen, but stay defensive) — render live.
         state.findings.push(e.finding); bumpCounter(); renderFindings(); renderRunCard();
       }
+      // Advance the discoveries lifecycle when a real finding lands.
+      //  - additive finding while idle → 'pending' (specialists are producing
+      //    candidates that critique will later judge).
+      //  - replaceAll finding (critique) → 'refining' if we somehow missed
+      //    the phaseStart('critique') event (defensive — phaseStart should
+      //    have set it already, but the lifecycle must hold even if event
+      //    order is reordered upstream).
+      if (e.replaceAll){
+        if (state.discoveriesPhase !== 'final') state.discoveriesPhase = 'refining';
+      } else if (state.discoveriesPhase === 'idle'){
+        state.discoveriesPhase = 'pending';
+      }
+      // Cinematic panel surfaces a live discoveries counter — repaint so the
+      // chip ticks up the instant a finding is buffered.
+      renderRightPaneState();
       appendLive('info', '+ ['+(e.finding.severity||'?')+'] '+e.finding.title+' @ '+e.finding.file+':'+e.finding.range.startLine, 'finding');
     } else if (e.kind === 'changeMap'){
       // explore pass produced its per-file classification — surface it as a
@@ -220,7 +283,7 @@ export const EVENT_STREAM = `
       for (const f of state.findings){
         if (f.relatedTo && !liveIds.has(f.relatedTo)) delete f.relatedTo;
       }
-      bumpCounter(); renderFindings(); renderTimeline();
+      bumpCounter(); renderFindings(); renderTimeline(); renderRightPaneState();
       appendLive('info', tMsg('consolidation.tooltip', {merged: e.merged, before: e.before, after: e.after}), 'consolidation');
     } else if (e.kind === 'conditionalSkip'){
       // A pass was skipped because a runtime condition was not met (e.g.
@@ -234,7 +297,17 @@ export const EVENT_STREAM = `
     } else if (e.kind === 'phaseStart'){
       // Track the current phase so the Run card can show "Phase X/N · label".
       state.currentPhase = e.phase;
+      // Advance the discoveriesPhase lifecycle so the tease chip evolves:
+      // - critique starting → 'refining now'
+      // - any other phase that arrives while discoveries exist → 'pending'
+      // The 'final' state is set on consolidation/done.
+      if (e.phase === 'critique'){
+        state.discoveriesPhase = 'refining';
+      } else if (state.discoveriesPhase === 'idle' && rawDiscoveriesCount() > 0){
+        state.discoveriesPhase = 'pending';
+      }
       renderRunCard();
+      renderRightPaneState();
       appendLive('info', tMsg('phase.'+e.phase), 'phase');
     } else if (e.kind === 'log'){
       appendLive(e.level, e.message);
@@ -242,13 +315,22 @@ export const EVENT_STREAM = `
       flushAllPending();
       setVerdict(e.verdict);
       state.isRunning = false; state.runStartedAt = null; state.currentPhase = null;
+      state.discoveriesPhase = 'final';
       if (state.stopWatchdog){ clearTimeout(state.stopWatchdog); state.stopWatchdog = null; }
+      restoreAutoCollapse();
+      // bumpCounter and renderFindings need to re-run now that isRunning is
+      // false — they were gated to "no-op while running" so the header strip
+      // and findings grid would not reveal partial findings; now the run is
+      // done and the full reveal can land in one paint.
+      bumpCounter();
       renderBranchPicker(); renderResumeBanner();
       // The run card pinned itself to "Stopping…" when the user clicked Stop;
       // without an explicit re-render here it stays that way forever because
       // the renderRunCard for the running state was only re-invoked by the
       // 1-second tick that stops firing once isRunning is false.
       renderRunCard();
+      renderFindings();
+      renderChangeMap();
       renderCostPill();
       // Right-pane state transitions out of "in-progress" — repaint so the
       // sticky header is torn down and either the welcome (no findings) or
@@ -262,10 +344,15 @@ export const EVENT_STREAM = `
       reconcileRunningSteps(e.at, tMsg('timeline.cancelled'));
       setVerdict('needs-changes', tMsg('panel.verdictCancelled'));
       state.isRunning = false; state.runStartedAt = null; state.currentPhase = null;
+      state.discoveriesPhase = 'idle';
       if (state.stopWatchdog){ clearTimeout(state.stopWatchdog); state.stopWatchdog = null; }
+      restoreAutoCollapse();
+      bumpCounter();
       renderBranchPicker(); renderResumeBanner();
       renderTimeline();
       renderRunCard();
+      renderFindings();
+      renderChangeMap();
       renderCostPill();
       renderRightPaneState();
     }
@@ -400,12 +487,47 @@ export const EVENT_STREAM = `
 
   function applyResult(r){
     state.result = r;
+    // Defensive belt: a result lands AT or AFTER the 'done' event, so by the
+    // time this runs the review is definitely over. Force isRunning false +
+    // restore the auto-collapsed left pane + tear down the cinema panel,
+    // because if 'done' was missed for any reason (event-bus reorder, panel
+    // re-open during a result-only replay) the cinema would otherwise stay
+    // up and the findings grid would never get its turn.
+    if (state.isRunning){
+      state.isRunning = false;
+      state.runStartedAt = null;
+      state.currentPhase = null;
+      state.discoveriesPhase = 'final';
+      if (state.stopWatchdog){ clearTimeout(state.stopWatchdog); state.stopWatchdog = null; }
+      restoreAutoCollapse();
+    }
     if (!r){
       $('#summary').hidden = true;
-      state.findings = []; bumpCounter(); renderFindings(); return;
+      state.findings = []; bumpCounter(); renderFindings();
+      renderRightPaneState();
+      return;
     }
     state.findings = r.findings || [];
+    // Restore the change map from the persisted result. During a live run
+    // it's populated incrementally by the 'changeMap' event; when the panel
+    // reopens against a cached / historical result there are no events to
+    // replay, so we rehydrate from r.changeMap (added to ReviewResult for
+    // exactly this case). Older cached results predate the field; treat
+    // missing as "no map" and keep whatever was in state.changeMap from
+    // the live event stream so we don't blow away a fresh run's data.
+    if (Array.isArray(r.changeMap)){
+      state.changeMap = r.changeMap;
+    } else if (!state.changeMap || state.changeMap.length === 0){
+      state.changeMap = [];
+    }
     bumpCounter(); renderFindings();
+    // Ensure the cinema panel is torn down and the right-pane state surface
+    // reflects the post-run mode (cards / clean review). renderFindings calls
+    // this too, but we want it after the findings DOM is in place so the
+    // tear-down sees the final visibleCount, not a transient zero.
+    renderRightPaneState();
+    renderChangeMap();
+    renderRunCard();
 
     const root = $('#summary');
     root.hidden = false;

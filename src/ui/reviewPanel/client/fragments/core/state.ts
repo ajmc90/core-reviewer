@@ -108,6 +108,19 @@ export const STATE = `
     // this; it fires after 12s if no cancelled/done/paused event arrived,
     // and force-resets the running state. Cleared by every terminal event.
     stopWatchdog: null,
+    // Tracks whether the auto-collapse-on-start has snapshotted the user's
+    // prior leftCollapsed value. While non-null, a terminal event will restore
+    // leftCollapsed to this value and clear the field. Null = not in an
+    // auto-collapsed run.
+    autoCollapseSnapshot: null,
+    // Discoveries tease evolution. Tracks the lifecycle state of the raw
+    // discoveries counter so the chip can read 'pending critique' →
+    // 'refining now' → 'critique complete' as the run progresses.
+    //  'idle'      → no discoveries yet (or critique-only run)
+    //  'pending'   → discoveries detected, critique has not started
+    //  'refining'  → critique pass is currently running
+    //  'final'     → critique done (raw count is now the final count)
+    discoveriesPhase: 'idle',
   };
 
   function persist(){

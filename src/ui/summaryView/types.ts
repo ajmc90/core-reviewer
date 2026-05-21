@@ -15,6 +15,8 @@ export interface SummaryDeps {
   discardPartial: () => void;
   exportReport: () => void;
   recallReview: (id: string) => void;
+  deleteHistoryEntry: (id: string) => void;
+  clearHistory: () => void;
   getHistory: () => HistoryEntry[];
   isReviewRunning: () => boolean;
 }
@@ -29,6 +31,21 @@ export interface HistoryEntry {
   major: number;
   finishedAt: number;
   durationMs: number;
+  /** Total effective tokens (input + output, includes cache_read). Optional —
+   *  old entries persisted before metrics were carried on ReviewResult won't
+   *  have it. The mini-card hides the chip when absent. */
+  totalTokens?: number;
+  /** Percentage of total compute that came from cache_read (0-100). When
+   *  session reuse was off this will be 0; on a typical deep review it's 60-85.
+   *  Surfaced so users can see session reuse paying off in past runs too. */
+  cacheReusePct?: number;
+  /** Bucket breakdown — feeds the rich tooltip on the history card so users
+   *  can see exactly what portion was fresh compute vs cached reuse. Optional
+   *  for the same reason as totalTokens (older entries). */
+  freshInputTokens?: number;
+  cacheCreationTokens?: number;
+  cacheReadTokens?: number;
+  outputTokens?: number;
 }
 
 export interface CritiqueDelta {

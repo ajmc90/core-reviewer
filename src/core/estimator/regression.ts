@@ -11,10 +11,10 @@ import { ReviewSample } from './sampleStore';
  *   - We want predictions that degrade gracefully outside the training range.
  *
  * Instead we fit a simple multiplicative correction: compare actual vs the
- * estimator's prediction across the samples, take the median ratio per
- * "regime" (depth × session reuse), and apply that as a correction factor
- * to future predictions. This captures the systematic bias of the hardcoded
- * coefficients without trying to learn the entire function from scratch.
+ * estimator's prediction across the samples, take the median ratio, and apply
+ * it as a correction factor to future predictions. This captures the
+ * systematic bias of the hardcoded coefficients without trying to learn the
+ * entire function from scratch.
  */
 
 export interface RegressionFactors {
@@ -24,14 +24,18 @@ export interface RegressionFactors {
    * they overestimate.
    */
   durationFactor: number;
-  /** Same idea for total cost in USD. */
-  costFactor: number;
+  /**
+   * Multiplier applied to predicted total tokens. Same definition as
+   * durationFactor. Replaces the old costFactor — tokens are the only
+   * metric we surface, USD was misleading for subscription users.
+   */
+  tokenFactor: number;
   /** How many samples were used to fit. < 5 → factors should not be trusted. */
   sampleCount: number;
   /** Median absolute percent error of duration predictions on samples. */
   durationMAPE: number;
-  /** Median absolute percent error of cost predictions on samples. */
-  costMAPE: number;
+  /** Median absolute percent error of token predictions on samples. */
+  tokenMAPE: number;
 }
 
 /**
@@ -47,40 +51,46 @@ export interface SamplePredictionPair {
   sample: ReviewSample;
   /** What the hardcoded estimator predicted for this sample's inputs. */
   predictedDurationMs: number;
-  predictedUsd: number;
+  predictedTokens: number;
 }
 
 export function fitRegression(rows: SamplePredictionPair[]): RegressionFactors {
   // Filter out samples that don't have the data we need (older schema or
   // failed runs that didn't capture duration).
   const usable = rows.filter(
-    (r) => r.sample.totalDurationMs > 0 && r.predictedDurationMs > 0 && r.predictedUsd > 0,
+    (r) => r.sample.totalDurationMs > 0 && r.predictedDurationMs > 0 && r.predictedTokens > 0,
   );
   if (usable.length === 0) {
-    return { durationFactor: 1.0, costFactor: 1.0, sampleCount: 0, durationMAPE: 0, costMAPE: 0 };
+    return { durationFactor: 1.0, tokenFactor: 1.0, sampleCount: 0, durationMAPE: 0, tokenMAPE: 0 };
   }
 
   // Compute the actual/predicted ratio for each sample. Median (not mean)
   // because a single huge outlier shouldn't dominate the correction.
   const durRatios = usable.map((r) => r.sample.totalDurationMs / r.predictedDurationMs);
-  const costRatios = usable.map((r) => r.sample.totalUsd / r.predictedUsd);
+  const tokRatios = usable.map((r) => r.sample.totalTokens / r.predictedTokens);
 
   // MAPE — useful diagnostic. If MAPE is huge even after fitting, the
   // hardcoded model is mis-shaped and a multiplicative correction can't
   // save it. We surface MAPE so the UI can flag low-confidence calibration.
-  const durErrs = usable.map((r) => Math.abs(r.sample.totalDurationMs - r.predictedDurationMs * median(durRatios)) / r.sample.totalDurationMs);
-  const costErrs = usable.map((r) => Math.abs(r.sample.totalUsd - r.predictedUsd * median(costRatios)) / r.sample.totalUsd);
+  const durMedian = median(durRatios);
+  const tokMedian = median(tokRatios);
+  const durErrs = usable.map(
+    (r) => Math.abs(r.sample.totalDurationMs - r.predictedDurationMs * durMedian) / r.sample.totalDurationMs,
+  );
+  const tokErrs = usable.map(
+    (r) => Math.abs(r.sample.totalTokens - r.predictedTokens * tokMedian) / r.sample.totalTokens,
+  );
 
   return {
     // Clamp the correction so a single anomalous run can't swing the
     // estimator into producing absurd predictions. Range allows roughly
     // 0.4× to 2.5× correction — that's enough to fix systematic bias
     // without letting the model lose all its calibrated coefficients.
-    durationFactor: clamp(median(durRatios), 0.4, 2.5),
-    costFactor: clamp(median(costRatios), 0.4, 2.5),
+    durationFactor: clamp(durMedian, 0.4, 2.5),
+    tokenFactor: clamp(tokMedian, 0.4, 2.5),
     sampleCount: usable.length,
     durationMAPE: median(durErrs),
-    costMAPE: median(costErrs),
+    tokenMAPE: median(tokErrs),
   };
 }
 

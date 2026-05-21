@@ -10,16 +10,18 @@ export const LOG_CSS = String.raw`
  * ────────────────────────────────────────────────────────────── */
 
 /* Container — a thin top divider visually separates the log from the
- * run button above it without adding visual weight. */
+ * run button above it without adding visual weight. The negative margin
+ * pulls the divider closer to the button so the audit-trail strip reads
+ * as a footer of the card, not as a separate section. */
 .run-card__log{
   border-top: 1px solid color-mix(in srgb, var(--fg) 8%, transparent);
-  padding-top: var(--s-2);
-  margin-top: calc(-1 * var(--s-1));
+  padding-top: 6px;
+  margin-top: 2px;
 }
 
 .log-header{
   display: flex; align-items: center; gap: var(--s-2);
-  min-height: 22px;
+  min-height: 18px;
 }
 .log-count{
   color: var(--fg-subtle);
@@ -38,8 +40,8 @@ export const LOG_CSS = String.raw`
   border-radius: var(--r-sm);
   text-align: left;
   /* Log header reads as a tertiary label inside the run card — small,
-   * uppercase like .run-card__title, so the typographic hierarchy is
-   * RUN (h2) > log toggle (small-caps) > log content. */
+   * uppercase, so it sits below the meta row + CTA in the visual
+   * hierarchy without competing with them. */
   font-size: var(--t-xs);
   font-weight: 600;
   letter-spacing: .08em;

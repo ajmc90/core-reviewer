@@ -11,6 +11,10 @@ import { COEFFICIENTS_SCHEMA_VERSION } from './coefficients';
  * Per-pass tokens are stored so future improvements can fit per-pass curves
  * (e.g. critique scales differently from explore). Today the regression only
  * uses the totals; the per-pass detail is preserved for forward compatibility.
+ *
+ * Schema v2: we dropped USD fields entirely. Subscription users don't pay
+ * per token, and surfacing dollar figures was misleading. The CLI still
+ * emits costUsd in our forensic NDJSON log, but it never reaches storage.
  */
 export interface ReviewSample {
   at: number;                          // ms since epoch
@@ -25,13 +29,19 @@ export interface ReviewSample {
   useSessionReuse: boolean;
   estimatedFindingsCount: number;      // what the heuristic predicted
   actualFindingsCount: number;         // what the review actually produced (visible)
-  totalTokens: number;                 // sum across passes of (effective input + output)
-  totalUsd: number;                    // sum across passes of costUsd
+  /** Sum across passes of (effective input + output) — matches centralTokens. */
+  totalTokens: number;
+  /** Bucket totals — for transparent breakdown in the summary view. */
+  totalFreshInputTokens: number;
+  totalCacheCreationTokens: number;
+  totalCacheReadTokens: number;
+  totalOutputTokens: number;
+  /** Per-pass effective token totals. Used by future per-pass regression work. */
+  perPassTokens: Partial<Record<PassName, number>>;
   /** Wall-clock duration of the entire review (ms). Used by the regression
    *  to predict future durations. May be 0 in old samples written before
    *  this field existed — regression filters those out. */
   totalDurationMs: number;
-  perPassUsd: Partial<Record<PassName, number>>;
 }
 
 const STORAGE_KEY = 'claudeReviewer.estimator.samples';
@@ -47,8 +57,7 @@ interface StoredProfile {
  *   - globalState:    broad fallback across repos
  *
  * Estimator prefers workspace samples when at least 5 exist; otherwise falls
- * back to global, then to hardcoded coefficients. This mirrors what the old
- * (now-deleted) calibration store did for duration, but for token cost.
+ * back to global, then to hardcoded coefficients.
  */
 export class SampleStore {
   constructor(private ctx: vscode.ExtensionContext) {}

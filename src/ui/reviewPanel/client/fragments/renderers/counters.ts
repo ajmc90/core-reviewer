@@ -9,13 +9,19 @@
 export const COUNTERS = `
   function bumpCounter(){
     const counts = {critical:0, major:0, minor:0, nit:0, praise:0, silenced:0};
-    for (const f of state.findings){
-      // Skip critique-dropped/merged findings — they live in state.findings
-      // for the audit trail but should not inflate the visible severity
-      // counters. (Without this, the top-right strip would still show the
-      // pre-critique count, exactly the bug we're fixing.)
-      if (f.decision === 'drop' || f.decision === 'merge') continue;
-      if (counts[f.severity] != null) counts[f.severity]++;
+    // Findings stay sealed in the header strip while the review is running —
+    // critique can drop/merge them, so a partial reveal would mislead.
+    // The cinematic panel surfaces a single 'raw discoveries' counter with
+    // a 'pending critique' chip instead.
+    if (!state.isRunning){
+      for (const f of state.findings){
+        // Skip critique-dropped/merged findings — they live in state.findings
+        // for the audit trail but should not inflate the visible severity
+        // counters. (Without this, the top-right strip would still show the
+        // pre-critique count, exactly the bug we're fixing.)
+        if (f.decision === 'drop' || f.decision === 'merge') continue;
+        if (counts[f.severity] != null) counts[f.severity]++;
+      }
     }
     let total = 0;
     for (const k of Object.keys(counts)){

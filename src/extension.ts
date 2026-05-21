@@ -14,7 +14,7 @@ import { PassConfig, ReviewResult } from './types';
 import { Lang, getLang, onDidChangeLanguage, setLang, t } from './i18n';
 import { CACHE_KEY, ExtensionRuntime } from './core/extensionContext';
 import { loadPartial, buildSummary } from './core/partialState';
-import { loadHistory, loadHistoryResult, recordHistory } from './core/historyStore';
+import { clearAllHistory, deleteHistoryEntry, loadHistory, loadHistoryResult, recordHistory } from './core/historyStore';
 import { runReview } from './core/reviewController';
 import { translateFindingOnDemand } from './claude/onDemandTranslator';
 import { registerAllCommands } from './commands';
@@ -144,6 +144,55 @@ export async function activate(context: vscode.ExtensionContext) {
     discardPartial: () => vscode.commands.executeCommand('claudeReviewer.discardPartial'),
     exportReport: () => vscode.commands.executeCommand('claudeReviewer.exportReport'),
     recallReview: (id: string) => recallReviewFromHistory(id),
+    deleteHistoryEntry: async (id: string) => {
+      // Per-entry deletion. Quietly destructive (single click, no dialog)
+      // because the row goes away from the user's sight immediately and
+      // the affected data is small + per-workspace. The "Clear all" action
+      // is the one that escalates to a confirm.
+      const existing = loadHistory(context.workspaceState);
+      const entry = existing.find((e) => e.id === id);
+      if (!entry) return;
+      await deleteHistoryEntry(context.workspaceState, id);
+      // If the deleted entry was the currently-cached lastResult, evict the
+      // cache too so the panel doesn't keep showing a "Last review" that no
+      // longer lives in history.
+      const cached = runtimeState.lastResult;
+      if (cached && cached.summary.branch === entry.headBranch && cached.summary.baseBranch === entry.baseBranch) {
+        runtimeState.lastResult = null;
+        await context.workspaceState.update(CACHE_KEY, undefined);
+        findingsTree.setResult(null);
+        summaryView.setResult(null);
+        decorator.setFindings([]);
+        ReviewPanel.currentInstance()?.setResult(null);
+        refreshFindingsBadge();
+        void vscode.commands.executeCommand('setContext', 'claudeReviewer.hasResult', false);
+      }
+      summaryView.refresh();
+    },
+    clearHistory: async () => {
+      const entries = loadHistory(context.workspaceState);
+      if (entries.length === 0) return;
+      const confirmLabel = tr('notif.clearHistoryButton');
+      const pick = await vscode.window.showWarningMessage(
+        tr('notif.clearHistoryConfirm', { count: entries.length }),
+        { modal: true },
+        confirmLabel,
+      );
+      if (pick !== confirmLabel) return;
+      await clearAllHistory(context.workspaceState);
+      // Clearing history also evicts the cached lastResult — otherwise the
+      // "Last review" pill would point at a result the user just asked us
+      // to forget.
+      runtimeState.lastResult = null;
+      await context.workspaceState.update(CACHE_KEY, undefined);
+      findingsTree.setResult(null);
+      summaryView.setResult(null);
+      decorator.setFindings([]);
+      ReviewPanel.currentInstance()?.setResult(null);
+      refreshFindingsBadge();
+      void vscode.commands.executeCommand('setContext', 'claudeReviewer.hasResult', false);
+      summaryView.refresh();
+    },
     getHistory: (): HistoryEntry[] => loadHistory(context.workspaceState),
     isReviewRunning: () => runtimeState.currentReviewCts !== null,
   };

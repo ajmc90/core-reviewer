@@ -247,100 +247,245 @@ export const RIGHT_PANE_STATE = `
       + '</div>';
   }
 
-  // ── IN-PROGRESS (no findings yet) ────────────────────────────────
+  // ── CINEMATIC IN-PROGRESS PANEL (no partial findings revealed) ────
+  //
+  // While a review is running, the right pane becomes the show: a hero stage
+  // that names the current phase, a vertical phase rail with progress
+  // connectors, the live pass timeline (moved from the left pane), a live
+  // signals strip with token / files / passes / discoveries stats, and a
+  // tease chip that honestly evolves through "pending critique" → "refining
+  // now" → "critique complete" so the user is never misled about whether
+  // the visible discoveries count is the final number.
+  //
+  // No findings are revealed here — the user explicitly asked that the full
+  // findings list lands in ONE reveal at the end of the run.
   function buildInProgressPanel(){
-    const tokens = tokensSpentSoFar();
-    const tokensLine = tokens > 0
-      ? tMsg('progress.tokensSpent', { tokens: fmtTokenCount(tokens) })
-      : tMsg('progress.tokensSpentNone');
-    const est = estimatedTokens();
-    const tokensEstLine = est != null && tokens > 0
-      ? tMsg('progress.tokensEstimated', { tokens: fmtTokenCount(est) })
-      : '';
+    return ''
+      + '<div class="cinema" data-discoveries-state="'+escAttr(state.discoveriesPhase||'idle')+'">'
+      +   buildCinemaStage()
+      +   buildCinemaPasses()
+      +   buildCinemaSignals()
+      +   buildCinemaCurtain()
+      + '</div>';
+  }
 
-    const files = (state.changeMap && state.changeMap.length) || 0;
-    const filesLine = files === 0
-      ? tMsg('progress.filesReviewedNone')
-      : files === 1
-      ? tMsg('progress.filesReviewedOne')
-      : tMsg('progress.filesReviewed', { count: files });
+  /** Hero stage — eyebrow, title, hint, and a horizontal phase progress bar. */
+  function buildCinemaStage(){
+    const idx = currentPhaseIndex();
+    const total = PHASE_ORDER.length;
+    const elapsed = state.runStartedAt ? fmtElapsed(Date.now() - state.runStartedAt) : '0s';
+    const phaseName = idx >= 0 ? PHASE_ORDER[idx] : null;
+    const eyebrow = idx >= 0
+      ? tMsg('progress.stageEyebrow', { current: idx + 1, total: total })
+      : tMsg('progress.stageEyebrowPrep');
+    const title = phaseName ? tMsg('phase.' + phaseName) : tMsg('progress.stagePrepTitle');
+    const hint = phaseName ? tMsg('phase.' + phaseName + '.hint') : tMsg('progress.stagePrepHint');
 
-    // Render up to 8 file chips; collapse the rest behind a "+N more" toggle.
-    // The toggle is purely cosmetic (in-progress, no decisions to make) so
-    // we skip ARIA hand-wringing and rely on the visible chevron.
-    const MAX = 8;
-    const shown = (state.changeMap || []).slice(0, MAX);
-    const overflow = Math.max(0, files - MAX);
-    // tMsg returns the key on miss, so for kinds/blasts we don't have a
-    // translation for we'd render "changemap.kind.foo". Use the raw value
-    // as the fallback display when that happens.
-    function labelOr(key, fallback){
-      const v = tMsg(key);
-      return v === key ? fallback : v;
-    }
-    const fileChips = shown.map(function(e){
-      const blast = e.blastRadius || '';
-      const kind = e.kind || '';
-      return '<li class="progress-file" data-blast="'+escAttr(blast)+'">' +
-        '<span class="progress-file__path">'+esc(e.file)+'</span>' +
-        (kind ? '<span class="progress-file__kind">'+esc(labelOr('changemap.kind.'+kind, kind))+'</span>' : '') +
-        (blast ? '<span class="progress-file__blast" data-blast="'+escAttr(blast)+'">'+esc(labelOr('changemap.blast.'+blast, blast))+'</span>' : '') +
+    // Phase progress bar: 4 segments (one per phase). The one that matches the
+    // current phase index gets the 'active' state (shimmer); previous ones are
+    // 'done' (solid); future ones are 'pending' (dim).
+    const segments = PHASE_ORDER.map(function(p, i){
+      const state = i < idx ? 'done' : (i === idx ? 'active' : 'pending');
+      return '<li class="cinema-stage__seg" data-state="'+state+'" data-phase="'+escAttr(p)+'">' +
+        '<span class="cinema-stage__seg-bar" aria-hidden="true"></span>' +
+        '<span class="cinema-stage__seg-label">'+esc(tMsg('phase.'+p))+'</span>' +
       '</li>';
     }).join('');
-    const overflowChip = overflow > 0
-      ? '<li class="progress-file progress-file--more">'+
-          '<span class="progress-file__more">'+esc(tMsg('progress.filesShowMore', { count: overflow }))+'</span>'+
-        '</li>'
-      : '';
-
-    const elapsed = state.runStartedAt ? fmtElapsed(Date.now() - state.runStartedAt) : '0s';
-
-    // Three skeleton cards — give the eye an anchor for "this is where
-    // findings will appear". Pulse animation is CSS-only.
-    const skeletonCount = 3;
-    let skeletons = '';
-    for (let i = 0; i < skeletonCount; i++){
-      skeletons += '<div class="progress-skel" style="--skel-i:'+i+'">' +
-        '<div class="progress-skel__row progress-skel__row--head"></div>' +
-        '<div class="progress-skel__row progress-skel__row--body"></div>' +
-        '<div class="progress-skel__row progress-skel__row--body progress-skel__row--short"></div>' +
-      '</div>';
-    }
 
     return ''
-      + '<div class="progress">'
-      +   '<header class="progress__head">'
-      +     '<span class="progress__pulse" aria-hidden="true"></span>'
-      +     '<div class="progress__head-body">'
-      +       '<h2 class="progress__title">'+esc(tMsg('progress.title'))+'</h2>'
-      +       '<p class="progress__subtitle">'+esc(tMsg('progress.subtitle'))+'</p>'
+      + '<header class="cinema-stage">'
+      +   '<div class="cinema-stage__head">'
+      +     '<div class="cinema-stage__lead">'
+      +       '<span class="cinema-stage__eyebrow">'
+      +         '<span class="cinema-stage__pulse" aria-hidden="true"></span>'
+      +         '<span class="cinema-stage__eyebrow-text" id="cinema-eyebrow">'+esc(eyebrow)+'</span>'
+      +       '</span>'
+      +       '<h2 class="cinema-stage__title" id="cinema-title">'+esc(title)+'</h2>'
+      +       '<p class="cinema-stage__hint" id="cinema-hint">'+esc(hint)+'</p>'
       +     '</div>'
-      +     '<span class="progress__elapsed" id="progress-elapsed" aria-live="polite">'+esc(elapsed)+'</span>'
+      +     '<div class="cinema-stage__timer" id="cinema-elapsed" aria-live="polite" title="'+escAttr(tMsg('progress.statElapsedLabel'))+'">'
+      +       '<span class="cinema-stage__timer-icon" aria-hidden="true">◴</span>'
+      +       '<span class="cinema-stage__timer-val" id="cinema-elapsed-val">'+esc(elapsed)+'</span>'
+      +     '</div>'
+      +   '</div>'
+      +   '<ol class="cinema-stage__progress" id="cinema-phases" aria-label="'+escAttr(tMsg('phase.discovery'))+'">'+segments+'</ol>'
+      + '</header>';
+  }
+
+  /** Pass activity: the timeline of pass cards, embedded here during the run.
+   * The timeline DOM node (#timeline) physically moves into this container so
+   * the existing renderTimeline() updater keeps working unchanged. */
+  function buildCinemaPasses(){
+    return ''
+      + '<section class="cinema-passes" aria-labelledby="cinema-passes-title">'
+      +   '<header class="cinema-passes__head">'
+      +     '<h3 class="cinema-passes__title" id="cinema-passes-title">'+esc(tMsg('progress.passesHeader'))+'</h3>'
+      +     '<span class="cinema-passes__hint" id="cinema-passes-hint">'+esc(tMsg('progress.passesHeaderHint'))+'</span>'
+      +     '<span class="cinema-passes__counter" id="cinema-passes-counter"></span>'
       +   '</header>'
-      +   '<div class="progress-stats">'
-      +     '<div class="progress-stat">'
-      +       '<span class="progress-stat__icon" aria-hidden="true">⛁</span>'
-      +       '<span class="progress-stat__lead" id="progress-tokens-line">'+esc(tokensLine)+'</span>'
-      +       (tokensEstLine ? '<span class="progress-stat__sub">'+esc(tokensEstLine)+'</span>' : '')
-      +     '</div>'
-      +     '<div class="progress-stat">'
-      +       '<span class="progress-stat__icon" aria-hidden="true">⊟</span>'
-      +       '<span class="progress-stat__lead" id="progress-files-line">'+esc(filesLine)+'</span>'
-      +     '</div>'
+      +   '<div class="cinema-passes__slot" id="cinema-passes-slot" aria-live="polite"></div>'
+      + '</section>';
+  }
+
+  /** Live signals strip — four stat tiles (tokens, files, passes, discoveries)
+   * with the discoveries tile carrying the evolving 'pending critique' chip.
+   * Updated in place by updateInProgressLiveBits() on each 1s tick. */
+  function buildCinemaSignals(){
+    // String-concat carefully: every line MUST start with a single plus so
+    // each fragment lands as a string addend. A double plus would parse as
+    // a unary-plus on a string, which produces NaN and once surfaced in the
+    // panel as "NaNNaNNaN".
+    return ''
+      + '<section class="cinema-signals" aria-label="'+escAttr(tMsg('progress.statsHeader'))+'">'
+      +   '<header class="cinema-signals__head">'
+      +     '<h3 class="cinema-signals__title">'+esc(tMsg('progress.statsHeader'))+'</h3>'
+      +   '</header>'
+      +   '<div class="cinema-signals__grid">'
+      +     buildSignalTile('tokens', tMsg('progress.statTokensLabel'), 'tokens')
+      +     buildSignalTile('files', tMsg('progress.statFilesLabel'), 'files')
+      +     buildSignalTile('passes', tMsg('progress.statPassesLabel'), 'passes')
+      +     buildSignalTile('discoveries', tMsg('progress.statDiscoveriesLabel'), 'discoveries')
       +   '</div>'
-      +   (files > 0
-        ? '<ul class="progress-files">'+fileChips+overflowChip+'</ul>'
-        : '')
-      +   '<div class="progress-wait">'
-      +     '<span class="progress-wait__icon" aria-hidden="true">⏳</span>'
-      +     '<span class="progress-wait__text">'+esc(tMsg('progress.waitingFindings'))+'</span>'
+      + '</section>';
+  }
+
+  function buildSignalTile(key, label, kind){
+    // Each tile shares the same skeleton — id'd parts get updated in place
+    // by updateInProgressLiveBits() so the 1s tick never blows away the DOM.
+    return '<div class="cinema-tile" data-kind="'+escAttr(kind)+'">' +
+      '<span class="cinema-tile__label">'+esc(label)+'</span>' +
+      '<span class="cinema-tile__value" id="cinema-tile-'+escAttr(key)+'-val">—</span>' +
+      '<span class="cinema-tile__sub" id="cinema-tile-'+escAttr(key)+'-sub"></span>' +
+    '</div>';
+  }
+
+  /** Bottom-of-panel curtain — the honest "no findings until the end"
+   * message. Calmer than the prior skeleton placeholders; communicates
+   * intent instead of pretending findings are about to appear. */
+  function buildCinemaCurtain(){
+    return ''
+      + '<aside class="cinema-curtain" role="note">'
+      +   '<div class="cinema-curtain__icon" aria-hidden="true">'
+      +     '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M4 6h16M6 6v12c0 1 .5 1.5 1.5 1.5h9c1 0 1.5-.5 1.5-1.5V6M9 11v5M15 11v5"/></svg>'
       +   '</div>'
-      +   '<div class="progress-skels" aria-hidden="true">'+skeletons+'</div>'
-      +   '<aside class="welcome-tip welcome-tip--progress" role="note">'
-      +     '<span class="welcome-tip__icon" aria-hidden="true">💡</span>'
-      +     '<span class="welcome-tip__text">'+esc(pickWelcomeTip())+'</span>'
-      +   '</aside>'
-      + '</div>';
+      +   '<div class="cinema-curtain__body">'
+      +     '<h4 class="cinema-curtain__title">'+esc(tMsg('progress.curtainTitle'))+'</h4>'
+      +     '<p class="cinema-curtain__hint">'+esc(tMsg('progress.curtainBody'))+'</p>'
+      +   '</div>'
+      +   '<button type="button" class="cinema-curtain__stop" id="cinema-stop" title="'+escAttr(tMsg('progress.stopRunHint'))+'">'
+      +     '<span class="cinema-curtain__stop-icon" aria-hidden="true"></span>'
+      +     '<span class="cinema-curtain__stop-label">'+esc(tMsg('progress.stopRun'))+'</span>'
+      +   '</button>'
+      + '</aside>';
+  }
+
+  /** Resolve current phase to an index in PHASE_ORDER, falling back to the
+   *  furthest phase any started step has reached (so the rail keeps moving
+   *  forward even on the brief gaps between phaseStart events). */
+  function currentPhaseIndex(){
+    let idx = state.currentPhase ? PHASE_ORDER.indexOf(state.currentPhase) : -1;
+    if (idx >= 0) return idx;
+    // Derive from steps: pick the max phase index of any started pass.
+    let max = -1;
+    for (const [pass] of state.steps){
+      const def = PASS_DEFS.find(function(p){ return p.key === pass; });
+      if (!def) continue;
+      const pi = PHASE_ORDER.indexOf(def.phase);
+      if (pi > max) max = pi;
+    }
+    return max;
+  }
+
+  /** Total + done counts across actionable passes for the passes tile. */
+  function passesProgress(){
+    const ACTIONABLE = new Set(['structural','explore','security','performance','accessibility','tests','gaps','permute','critique']);
+    let total = 0, done = 0;
+    // Use selected passes as the denominator (state.passes); a pass that was
+    // toggled off doesn't count.
+    for (const k of Object.keys(state.passes || {})){
+      if (state.passes[k] && ACTIONABLE.has(k)) total++;
+    }
+    for (const [pass, info] of state.steps){
+      if (!ACTIONABLE.has(pass)) continue;
+      if (info && (info.status === 'done' || info.status === 'skipped' || info.status === 'error')) done++;
+    }
+    if (done > total) total = done;
+    return { done, total };
+  }
+
+  /** Total discoveries the user will see in the panel at this moment.
+   *
+   *  CRITIQUE SUBTLETY — a critique pass emits findings with replaceAll=true,
+   *  meaning "here is the NEW visible set, throw away whatever was there".
+   *  While critique is streaming, its findings sit in a per-pass buffer that
+   *  has not yet replaced state.findings (we wait for passDone to swap, to
+   *  avoid flicker). If we naively summed state.findings + every pending
+   *  buffer here, during critique we would report "old findings + new
+   *  findings" — exactly the bug the user reported (48 mid-run vs 24 at
+   *  the end). The sidebar's eventReducer.ts handles the same case by
+   *  RESETTING its count on the first replaceAll event.
+   *
+   *  Algorithm:
+   *    1. If any pending buffer is replaceAll → that buffer alone is the
+   *       new authoritative visible set (minus its own drop/merge audit-
+   *       trail rows). Ignore state.findings entirely, because once the
+   *       buffer flushes it WILL replace them.
+   *    2. Otherwise → state.findings (live, minus dismissed + drop/merge)
+   *       PLUS the contents of every additive pending buffer (those will
+   *       merely append on passDone).
+   *
+   *  Either way we exclude dismissed + drop/merge so the displayed number
+   *  matches what the final findings grid will actually show.
+   */
+  function discoveriesSoFar(){
+    function visibleFromBuffer(buf){
+      let n = 0;
+      if (!Array.isArray(buf)) return 0;
+      for (const f of buf){
+        if (!f) continue;
+        if (f.dismissed) continue;
+        if (f.decision === 'drop' || f.decision === 'merge') continue;
+        n++;
+      }
+      return n;
+    }
+    // 1) replaceAll mode — find it once; there should be at most one pass
+    //    in replaceAll mode at any given time (critique), but loop defensively.
+    //    Edge case: the very first moments of critique have an empty buffer
+    //    (the pass started but no finding has streamed in yet). Reporting
+    //    zero would be a jarring drop from "N pre-critique" to "0 refining"
+    //    that gets immediately walked back. Only switch to buffer-only mode
+    //    once the buffer has at least one item — until then, the prior
+    //    discoveries are still the truth.
+    let replaceBuf = null;
+    state.pendingByPass.forEach(function(buf){
+      if (buf && buf.replaceAll && !replaceBuf) replaceBuf = buf;
+    });
+    if (replaceBuf && replaceBuf.length > 0){
+      return visibleFromBuffer(replaceBuf);
+    }
+    // 2) additive mode — flushed findings + every pending additive buffer
+    let n = 0;
+    for (const f of state.findings){
+      if (f.dismissed) continue;
+      if (f.decision === 'drop' || f.decision === 'merge') continue;
+      n++;
+    }
+    state.pendingByPass.forEach(function(buf){
+      n += visibleFromBuffer(buf);
+    });
+    return n;
+  }
+
+  /** The evolving sub-label on the discoveries tile — same data point, but
+   *  the wording changes as the lifecycle advances so the user knows whether
+   *  the count is provisional or final. */
+  function discoveriesPhaseLabel(){
+    const phase = state.discoveriesPhase || 'idle';
+    if (phase === 'final') return tMsg('progress.discoveriesStateFinal');
+    if (phase === 'refining') return tMsg('progress.discoveriesStateRefining');
+    if (phase === 'pending') return tMsg('progress.discoveriesStatePending');
+    return '';
   }
 
   // ── MESSAGE (no-match / clean-review fallback) ───────────────────
@@ -351,94 +496,132 @@ export const RIGHT_PANE_STATE = `
       + '</div>';
   }
 
-  // ── STICKY HEADER (in-progress with findings) ────────────────────
+  // ── STICKY HEADER (legacy, now just a tear-down) ──────────────────
+  // Findings no longer reveal during a run, so the sticky header pattern
+  // (live signals overlay on top of a populated findings grid) no longer
+  // applies. This stays as a tear-down so any stray #progress-sticky from
+  // a prior panel state gets removed on the next paint.
   function renderInProgressHeader(){
-    let host = $('#progress-sticky');
-    if (!state.isRunning || visibleFindingsCount() === 0){
-      if (host) host.remove();
-      return;
-    }
-    if (!host){
-      const right = document.querySelector('.right');
-      if (!right) return;
-      host = document.createElement('div');
-      host.id = 'progress-sticky';
-      host.className = 'progress-sticky';
-      // Insert right before the filters wrap so it sits above filters &
-      // below the summary (which is hidden during running anyway).
-      const filters = $('#filters-wrap');
-      if (filters && filters.parentNode === right){
-        right.insertBefore(host, filters);
-      } else {
-        right.prepend(host);
-      }
-    }
-    const elapsed = state.runStartedAt ? fmtElapsed(Date.now() - state.runStartedAt) : '0s';
-    const tokens = tokensSpentSoFar();
-    const files = (state.changeMap && state.changeMap.length) || 0;
-    // icon is raw HTML (an SVG string), val/unit are user-displayable
-    // text and get escaped. Keeps SVG paths intact while still preventing
-    // XSS on numeric/string values.
-    function chip(icon, val, unit){
-      return '<span class="progress-sticky__chip">' +
-        '<span class="progress-sticky__chip-icon" aria-hidden="true">'+icon+'</span>' +
-        '<span class="progress-sticky__chip-val">'+esc(String(val))+'</span>' +
-        (unit ? '<span class="progress-sticky__chip-unit">'+esc(unit)+'</span>' : '') +
-      '</span>';
-    }
-    // SVG icons (clock, layers, file) render consistently across themes —
-    // emoji and box-drawing chars look fine on some themes but tiny or
-    // misaligned on others.
-    const ICON_CLOCK = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path fill="currentColor" d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 1.4a5.6 5.6 0 1 1 0 11.2A5.6 5.6 0 0 1 8 2.4zm-.7 1.6v4.3l3.5 2.1.7-1.15-3-1.8V4z"/></svg>';
-    const ICON_STACK = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path fill="currentColor" d="M8 1L1 4.5 8 8l7-3.5L8 1zM1 8l7 3.5L15 8l-1.4-.7L8 10 2.4 7.3 1 8zm0 3.5L8 15l7-3.5-1.4-.7L8 13.5 2.4 10.8 1 11.5z"/></svg>';
-    const ICON_FILE  = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path fill="currentColor" d="M4 1.5A1.5 1.5 0 0 1 5.5 0h4l3.5 3.5v11A1.5 1.5 0 0 1 11.5 16h-6A1.5 1.5 0 0 1 4 14.5v-13zM5.5 1a.5.5 0 0 0-.5.5v13a.5.5 0 0 0 .5.5h6a.5.5 0 0 0 .5-.5V4H9.5A1.5 1.5 0 0 1 8 2.5V1H5.5zM9 1.5V2.5a.5.5 0 0 0 .5.5h1.79L9 1.21V1.5z"/></svg>';
-
-    host.innerHTML = ''
-      + '<span class="progress-sticky__pulse" aria-hidden="true"></span>'
-      + '<span class="progress-sticky__label">'+esc(tMsg('progress.stickyRunning'))+'</span>'
-      + '<span class="progress-sticky__chips">'
-      +   chip(ICON_CLOCK, elapsed, '')
-      +   (tokens > 0 ? chip(ICON_STACK, fmtTokenCount(tokens), 'tokens') : '')
-      +   (files > 0 ? chip(ICON_FILE, String(files), files === 1 ? 'file' : 'files') : '')
-      + '</span>'
-      + '<button type="button" class="progress-sticky__stop" id="progress-sticky-stop" title="'+escAttr(tMsg('branch.cancelInProgress'))+'">'+esc(tMsg('progress.stickyStop'))+'</button>';
-    const stopBtn = $('#progress-sticky-stop');
-    if (stopBtn){
-      stopBtn.addEventListener('click', function(){
-        // Proxy to the existing Start/Stop button so cancellation goes
-        // through the same watchdog + state-reset path as the left pane.
-        const start = $('#btn-start');
-        if (start) start.click();
-      });
-    }
+    const host = $('#progress-sticky');
+    if (host) host.remove();
   }
 
-  // Incremental update of the in-progress panel — only touches the live
-  // numbers (elapsed, tokens, files) without re-rendering the skeleton/tip
-  // structure. The full panel rebuild has to wait for a state change that
-  // genuinely needs it (changeMap entries, switching out of in-progress).
-  // Without this, the 1-second tick would destroy + recreate the DOM
-  // every second, resetting the shimmer animation.
+  // Incremental update of the cinematic in-progress panel. Touches only the
+  // numbers + chip wording + phase rail state so the 1s tick can run without
+  // destroying the DOM (which would restart shimmer animations + tear down
+  // the moved-in timeline node).
   function updateInProgressLiveBits(){
-    const elapsedEl = $('#progress-elapsed');
+    // ── elapsed ─────────────────────────────────────────────────────
+    const elapsedEl = $('#cinema-elapsed-val');
     if (elapsedEl && state.runStartedAt){
       elapsedEl.textContent = fmtElapsed(Date.now() - state.runStartedAt);
     }
-    const tokensEl = $('#progress-tokens-line');
-    if (tokensEl){
-      const tokens = tokensSpentSoFar();
-      tokensEl.textContent = tokens > 0
-        ? tMsg('progress.tokensSpent', { tokens: fmtTokenCount(tokens) })
-        : tMsg('progress.tokensSpentNone');
+
+    // ── stage hero ─────────────────────────────────────────────────
+    const idx = currentPhaseIndex();
+    const total = PHASE_ORDER.length;
+    const phaseName = idx >= 0 ? PHASE_ORDER[idx] : null;
+    const eyebrowEl = $('#cinema-eyebrow');
+    if (eyebrowEl){
+      eyebrowEl.textContent = idx >= 0
+        ? tMsg('progress.stageEyebrow', { current: idx + 1, total: total })
+        : tMsg('progress.stageEyebrowPrep');
     }
-    const filesEl = $('#progress-files-line');
-    if (filesEl){
-      const files = (state.changeMap && state.changeMap.length) || 0;
-      filesEl.textContent = files === 0
+    const titleEl = $('#cinema-title');
+    if (titleEl){
+      titleEl.textContent = phaseName ? tMsg('phase.' + phaseName) : tMsg('progress.stagePrepTitle');
+    }
+    const hintEl = $('#cinema-hint');
+    if (hintEl){
+      hintEl.textContent = phaseName ? tMsg('phase.' + phaseName + '.hint') : tMsg('progress.stagePrepHint');
+    }
+    // Update the segment states without rebuilding the list so the CSS
+    // active-shimmer animation stays continuous as the phase advances.
+    const segs = document.querySelectorAll('#cinema-phases .cinema-stage__seg');
+    segs.forEach(function(seg, i){
+      const next = i < idx ? 'done' : (i === idx ? 'active' : 'pending');
+      if (seg.getAttribute('data-state') !== next) seg.setAttribute('data-state', next);
+    });
+
+    // ── tokens tile ────────────────────────────────────────────────
+    const tokens = tokensSpentSoFar();
+    const tokensValEl = $('#cinema-tile-tokens-val');
+    if (tokensValEl) tokensValEl.textContent = tokens > 0 ? fmtTokenCount(tokens) : '0';
+    const tokensSubEl = $('#cinema-tile-tokens-sub');
+    if (tokensSubEl){
+      const est = estimatedTokens();
+      tokensSubEl.textContent = est != null
+        ? tMsg('progress.tokensEstimated', { tokens: fmtTokenCount(est) })
+        : '';
+    }
+
+    // ── files tile ────────────────────────────────────────────────
+    const files = (state.changeMap && state.changeMap.length) || 0;
+    const filesValEl = $('#cinema-tile-files-val');
+    if (filesValEl) filesValEl.textContent = String(files);
+    const filesSubEl = $('#cinema-tile-files-sub');
+    if (filesSubEl){
+      filesSubEl.textContent = files === 0
         ? tMsg('progress.filesReviewedNone')
         : files === 1
         ? tMsg('progress.filesReviewedOne')
-        : tMsg('progress.filesReviewed', { count: files });
+        : '';
+    }
+
+    // ── passes tile ───────────────────────────────────────────────
+    const prog = passesProgress();
+    const passesValEl = $('#cinema-tile-passes-val');
+    if (passesValEl) passesValEl.textContent = prog.total > 0 ? (prog.done + '/' + prog.total) : '—';
+    const passesSubEl = $('#cinema-tile-passes-sub');
+    if (passesSubEl){
+      passesSubEl.textContent = prog.total > 0
+        ? tMsg('progress.passesDoneOf', { done: prog.done, total: prog.total })
+        : '';
+    }
+    const passesCounterEl = $('#cinema-passes-counter');
+    if (passesCounterEl && prog.total > 0){
+      passesCounterEl.textContent = prog.done + ' / ' + prog.total;
+    }
+
+    // ── discoveries tile (the honest tease) ───────────────────────
+    const found = discoveriesSoFar();
+    const discValEl = $('#cinema-tile-discoveries-val');
+    if (discValEl) discValEl.textContent = String(found);
+    const discSubEl = $('#cinema-tile-discoveries-sub');
+    if (discSubEl){
+      discSubEl.textContent = discoveriesPhaseLabel();
+    }
+    // Reflect lifecycle phase on the wrapper so CSS can color the tile chip.
+    const cinemaRoot = document.querySelector('.cinema');
+    if (cinemaRoot){
+      const next = state.discoveriesPhase || 'idle';
+      if (cinemaRoot.getAttribute('data-discoveries-state') !== next){
+        cinemaRoot.setAttribute('data-discoveries-state', next);
+      }
+    }
+  }
+
+  /** Move the persistent #timeline DOM node into the cinematic passes slot
+   *  (or back to its hidden parking host when the run ends). We move the node
+   *  — not its contents — so the renderTimeline() updater keeps targeting
+   *  the same element and incrementally diffing its children. The parking
+   *  host (#timeline-home) is hidden so the timeline doesn't double-render
+   *  in the left pane while the cinema panel owns it. */
+  function relocateTimelineForRun(intoCinema){
+    const tl = document.getElementById('timeline');
+    if (!tl) return;
+    if (intoCinema){
+      const slot = document.getElementById('cinema-passes-slot');
+      if (slot && tl.parentNode !== slot){
+        slot.appendChild(tl);
+        tl.classList.add('timeline--in-cinema');
+      }
+    } else {
+      const home = document.getElementById('timeline-home');
+      if (home && tl.parentNode !== home){
+        home.appendChild(tl);
+        tl.classList.remove('timeline--in-cinema');
+      }
     }
   }
 
@@ -452,33 +635,52 @@ export const RIGHT_PANE_STATE = `
     const host = $('#right-state');
     if (!host) return;
 
-    const visibleCount = visibleFindingsCount();
     const hasResult = !!state.result;
     const running = !!state.isRunning;
 
-    // When findings exist, the surface is invisible — the cards own the
-    // pane. Sticky in-progress header takes over the live signals.
-    if (visibleCount > 0){
-      host.hidden = true;
-      if (host.innerHTML) host.innerHTML = '';
-      renderInProgressHeader();
-      return;
-    }
+    // Findings are HIDDEN during a run, so the sticky header pattern (which
+    // existed to overlay live progress on top of a populated findings grid)
+    // no longer applies. We rely purely on the in-progress cinematic surface.
 
-    // No findings to show. Pick the right mode.
     if (running){
-      // Fast path: the panel is already in progress mode and the caller
-      // only asked for a live-bits tick. Update text contents in place so
-      // the skeleton/pulse animations stay alive.
-      if (mode === 'tick' && host.classList.contains('right-state--progress')){
+      // Fast path: panel already in progress mode → just refresh the live
+      // bits in place. This is the common path during a run: passDone,
+      // findingAdded, consolidation, the 1s tick — none of them need the
+      // cinema panel rebuilt, and rebuilding would tear down the moved-in
+      // timeline node and reset the shimmer / pulse animations.
+      if (host.classList.contains('right-state--progress')){
         updateInProgressLiveBits();
-        renderInProgressHeader();
         return;
       }
+      // First mount: build the cinema panel, move the timeline into it,
+      // and wire the local Stop button to the canonical Start/Stop button.
       host.hidden = false;
       host.className = 'right-state right-state--progress';
       host.innerHTML = buildInProgressPanel();
-      renderInProgressHeader();
+      relocateTimelineForRun(true);
+      const stopBtn = $('#cinema-stop');
+      if (stopBtn){
+        stopBtn.addEventListener('click', function(){
+          const start = $('#btn-start');
+          if (start) start.click();
+        });
+      }
+      // Render the timeline once into its new home + sync the live bits so
+      // the panel opens already populated instead of "—" until the first tick.
+      if (typeof renderTimeline === 'function') renderTimeline();
+      updateInProgressLiveBits();
+      return;
+    }
+
+    // Run ended (terminal event) — make sure the timeline goes back to the
+    // left pane so the user sees it next to the Branch / Passes / Run cards.
+    relocateTimelineForRun(false);
+
+    // Visible-findings dependent modes only apply once the run is over.
+    const visibleCount = visibleFindingsCount();
+    if (visibleCount > 0){
+      host.hidden = true;
+      if (host.innerHTML) host.innerHTML = '';
       return;
     }
 
@@ -491,7 +693,6 @@ export const RIGHT_PANE_STATE = `
       host.hidden = false;
       host.className = 'right-state right-state--message';
       host.innerHTML = buildMessagePanel(hasAny ? tMsg('panel.noMatch') : tMsg('panel.cleanReview'));
-      renderInProgressHeader();
       return;
     }
 
@@ -499,7 +700,6 @@ export const RIGHT_PANE_STATE = `
     host.hidden = false;
     host.className = 'right-state right-state--welcome';
     host.innerHTML = buildWelcomePanel();
-    renderInProgressHeader();
     const cta = $('#welcome-run');
     if (cta){
       cta.addEventListener('click', function(){

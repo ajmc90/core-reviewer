@@ -86,16 +86,37 @@ export interface OrchestratorDeps {
 }
 
 /**
+ * Per-pass token bucket totals: fresh input (delta the model hasn't seen),
+ * cache_creation (input written into the prompt cache for later reuse),
+ * cache_read (input served from the cache), and output. These four cover
+ * every token reported by the CLI; summed they equal totalTokens.
+ */
+export interface ReviewTokenBuckets {
+  freshInputTokens: number;
+  cacheCreationTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+}
+
+/**
  * Per-review aggregated metrics emitted at end-of-run. Mirrors what
  * sampleStore.ReviewSample needs (modulo the bits the controller adds:
  * timestamps, schemaVersion, depth, diff stats). Kept in this module to
  * avoid cross-coupling with the estimator package.
+ *
+ * Token-only: USD figures are deliberately absent. Subscription users do
+ * not pay per token and the dollar figures we surfaced previously were
+ * misleading. costUsd is still emitted in the per-pass NDJSON forensic log
+ * for diagnostics.
  */
 export interface ReviewMetricsSummary {
   totalTokens: number;
-  totalUsd: number;
-  perPassUsd: Record<string, number>;
+  totalFreshInputTokens: number;
+  totalCacheCreationTokens: number;
+  totalCacheReadTokens: number;
+  totalOutputTokens: number;
   perPassTokens: Record<string, number>;
+  perPassBuckets: Record<string, ReviewTokenBuckets>;
   passesRun: string[];
   actualFindingsCount: number;
   enrichedDiffBytes: number;
@@ -105,4 +126,11 @@ export interface ReviewMetricsSummary {
    * samples so the estimator can regress duration over real runs.
    */
   totalDurationMs: number;
+  /** Diff stats the orchestrator captured — populated when the summary is
+   *  forwarded to the controller (not present on the bare accumulator's
+   *  internal finalize). */
+  rawDiffBytes?: number;
+  linesAdded?: number;
+  linesRemoved?: number;
+  filesChanged?: number;
 }

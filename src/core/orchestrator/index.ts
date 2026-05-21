@@ -82,6 +82,14 @@ export class ReviewOrchestrator {
       );
     }
 
+    const visibleCount = state.findings.filter(isVisibleFinding).length;
+    const runDurationMs = Date.now() - start;
+    const reviewMetrics = metricsAccumulator.finalize(
+      visibleCount,
+      state.enrichedDiff.length,
+      runDurationMs,
+    );
+
     const result: ReviewResult = {
       summary: {
         ...summary,
@@ -93,13 +101,27 @@ export class ReviewOrchestrator {
       },
       findings: state.findings,
       passesRun: [...state.completedPasses],
-      durationMs: Date.now() - start,
+      durationMs: runDurationMs,
+      // Carry the change map onto the persisted result so the panel can
+      // re-show the "Files changed" section when the review is reopened
+      // from cache or history. Empty array becomes undefined to keep older
+      // result payloads byte-identical (avoid pointless schema churn).
+      changeMap: state.changeMap && state.changeMap.length > 0 ? state.changeMap : undefined,
+      metrics: {
+        totalTokens: reviewMetrics.totalTokens,
+        totalFreshInputTokens: reviewMetrics.totalFreshInputTokens,
+        totalCacheCreationTokens: reviewMetrics.totalCacheCreationTokens,
+        totalCacheReadTokens: reviewMetrics.totalCacheReadTokens,
+        totalOutputTokens: reviewMetrics.totalOutputTokens,
+        perPassTokens: reviewMetrics.perPassTokens,
+        totalDurationMs: reviewMetrics.totalDurationMs,
+      },
     };
     events?.emit({
       kind: 'done',
       verdict: result.summary.overallVerdict,
       durationMs: result.durationMs,
-      findingCount: state.findings.filter(isVisibleFinding).length,
+      findingCount: visibleCount,
       at: Date.now(),
     });
 
@@ -110,10 +132,13 @@ export class ReviewOrchestrator {
     // Hand the aggregated metrics to whoever wants to record them (estimator's
     // sample store). Callback is optional; we no-op if the host didn't wire it.
     if (this.deps.onReviewMetrics) {
-      const visibleCount = state.findings.filter(isVisibleFinding).length;
-      this.deps.onReviewMetrics(
-        metricsAccumulator.finalize(visibleCount, state.enrichedDiff.length, result.durationMs),
-      );
+      this.deps.onReviewMetrics({
+        ...reviewMetrics,
+        rawDiffBytes: state.rawDiff?.length ?? 0,
+        linesAdded: state.stat.insertions,
+        linesRemoved: state.stat.deletions,
+        filesChanged: state.stat.filesChanged,
+      });
     }
 
     return result;

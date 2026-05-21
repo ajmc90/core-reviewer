@@ -1,6 +1,6 @@
 import { PartialReviewState } from '../../types';
 import { PassName } from '../events';
-import { OrchestratorDeps, ReviewMetricsSummary } from './types';
+import { OrchestratorDeps, ReviewMetricsSummary, ReviewTokenBuckets } from './types';
 import { PassMetrics, effectiveInputTokens } from './metrics';
 import { CliUsage } from '../../claude/cliClient';
 
@@ -18,30 +18,55 @@ export interface PassTelemetryInput {
  * the orchestrator creates one at the start of review() and the telemetry
  * emitter folds each pass's metrics into it. At end of run, the orchestrator
  * calls finalizeReviewMetrics to get a summary it can hand to the callback.
+ *
+ * We track the 4 token buckets (fresh / cache_creation / cache_read / output)
+ * so the post-review summary view can show the user where their compute
+ * actually went, AND so samples saved to disk feed back into the estimator
+ * with the same definition the pre-flight predictor uses.
  */
 export class ReviewMetricsAccumulator {
   private totalTokens = 0;
-  private totalUsd = 0;
-  private perPassUsd: Record<string, number> = {};
+  private totalFreshInputTokens = 0;
+  private totalCacheCreationTokens = 0;
+  private totalCacheReadTokens = 0;
+  private totalOutputTokens = 0;
   private perPassTokens: Record<string, number> = {};
+  private perPassBuckets: Record<string, ReviewTokenBuckets> = {};
   private passesRun: string[] = [];
 
   add(pass: PassName, metrics: PassMetrics): void {
-    const passTokens = effectiveInputTokens(metrics.usage) + (metrics.usage.outputTokens ?? 0);
-    const passUsd = metrics.costUsd ?? 0;
+    const fresh = metrics.usage.inputTokens ?? 0;
+    const cacheCreation = metrics.usage.cacheCreationTokens ?? 0;
+    const cacheRead = metrics.usage.cacheReadTokens ?? 0;
+    const output = metrics.usage.outputTokens ?? 0;
+    const passTokens = fresh + cacheCreation + cacheRead + output;
     this.totalTokens += passTokens;
-    this.totalUsd += passUsd;
-    this.perPassUsd[pass] = (this.perPassUsd[pass] ?? 0) + passUsd;
+    this.totalFreshInputTokens += fresh;
+    this.totalCacheCreationTokens += cacheCreation;
+    this.totalCacheReadTokens += cacheRead;
+    this.totalOutputTokens += output;
     this.perPassTokens[pass] = (this.perPassTokens[pass] ?? 0) + passTokens;
+    const prev = this.perPassBuckets[pass] ?? {
+      freshInputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0, outputTokens: 0,
+    };
+    this.perPassBuckets[pass] = {
+      freshInputTokens: prev.freshInputTokens + fresh,
+      cacheCreationTokens: prev.cacheCreationTokens + cacheCreation,
+      cacheReadTokens: prev.cacheReadTokens + cacheRead,
+      outputTokens: prev.outputTokens + output,
+    };
     if (!this.passesRun.includes(pass)) this.passesRun.push(pass);
   }
 
   finalize(actualFindingsCount: number, enrichedDiffBytes: number, totalDurationMs: number): ReviewMetricsSummary {
     return {
       totalTokens: this.totalTokens,
-      totalUsd: Math.round(this.totalUsd * 10000) / 10000,
-      perPassUsd: { ...this.perPassUsd },
+      totalFreshInputTokens: this.totalFreshInputTokens,
+      totalCacheCreationTokens: this.totalCacheCreationTokens,
+      totalCacheReadTokens: this.totalCacheReadTokens,
+      totalOutputTokens: this.totalOutputTokens,
       perPassTokens: { ...this.perPassTokens },
+      perPassBuckets: { ...this.perPassBuckets },
       passesRun: [...this.passesRun],
       actualFindingsCount,
       enrichedDiffBytes,
@@ -52,17 +77,14 @@ export class ReviewMetricsAccumulator {
 
 /**
  * Emit one NDJSON line per pass to the output channel with everything the
- * estimator (and any forensic reporter, like the one used after the
- * epic/live-session run) needs to calibrate token predictions from real runs.
+ * estimator (and any forensic reporter) needs to calibrate token predictions
+ * from real runs. Prefix `[telemetry]` makes the line easy to grep out of
+ * the live log when the user (or another Claude session) wants to extract
+ * metrics. The JSON is inline single-line so it's safe to copy-paste into a
+ * forensic prompt and parse with jq.
  *
- * Prefix `[telemetry]` makes the line easy to grep out of the live log when
- * the user (or another Claude session) wants to extract metrics. The JSON is
- * inline single-line so it's safe to copy-paste into a forensic prompt and
- * parse with jq.
- *
- * Persistence to disk is intentionally out of scope here — that lands when we
- * wire the estimator's sample store. This emitter is the single source the
- * store will subscribe to.
+ * Includes `costUsd` from the CLI for diagnostic purposes only — never
+ * propagated to the panel or to samples.
  */
 export function emitTelemetry(
   deps: OrchestratorDeps,
@@ -108,12 +130,12 @@ export function emitTelemetry(
     loadedFilesCount: state.loadedFiles?.length ?? null,
     depth: state.opts?.depth ?? null,
     model: deps.model ?? null,
-    schemaVersion: 2,
+    schemaVersion: 3,
   };
   deps.log(`[telemetry] ${JSON.stringify(record)}`);
 
   // Also surface a one-line human-readable summary in the panel's live log so
-  // users see the cost of each pass without having to open the output channel.
+  // users see the per-pass tokens without having to open the output channel.
   // The full NDJSON above stays as the source of truth for forensics.
   if (deps.events) {
     const line = formatTelemetrySummary(metrics, passDurationMs);
@@ -125,12 +147,11 @@ export function emitTelemetry(
 
 /**
  * Human-readable single-line summary of a pass's telemetry, suitable for the
- * live log panel. Shows cost (the number users care about most), input/output
- * tokens, cache hit rate, and wall-clock time. Tools are mentioned only when
- * present so the line stays compact for the common no-tools case.
+ * live log panel. Tokens are the metric we surface — no USD. Shows effective
+ * input (the number that matters for "what did the model process"), output,
+ * cache hit rate, and wall-clock time. Tools are mentioned only when present.
  */
 function formatTelemetrySummary(metrics: PassMetrics, passDurationMs: number): string {
-  const cost = typeof metrics.costUsd === 'number' ? `$${metrics.costUsd.toFixed(4)}` : 'cost=?';
   const effIn = effectiveInputTokens(metrics.usage);
   const out = metrics.usage.outputTokens ?? 0;
   const cachePct = cacheHitPercentage(metrics.usage);
@@ -138,7 +159,7 @@ function formatTelemetrySummary(metrics: PassMetrics, passDurationMs: number): s
   const seconds = (passDurationMs / 1000).toFixed(1);
   const toolsStr = metrics.toolsInvoked.length > 0 ? `  tools=${metrics.toolsInvoked.length}` : '';
   const retriesStr = metrics.apiRetries > 0 ? `  retries=${metrics.apiRetries}` : '';
-  return `${cost}  in=${effIn}${cacheStr}  out=${out}  ${seconds}s${toolsStr}${retriesStr}`;
+  return `in=${effIn}${cacheStr}  out=${out}  ${seconds}s${toolsStr}${retriesStr}`;
 }
 
 /**

@@ -191,21 +191,28 @@ export function renderBody(lang: Lang, _tr: Tr, trE: TrE): string {
           </div>
         </section>
 
-        <section class="section" aria-labelledby="activity-title">
-          <h2 class="section-title" id="activity-title">${trE('panel.liveActivity')}</h2>
+        <!-- Live timeline lives in the right-pane cinematic panel during a
+             run (moved by rightPaneState's relocateTimelineForRun). Outside
+             a run it has no left-pane home, so we keep it parked in a
+             hidden host here so the DOM node persists and the existing
+             renderTimeline() updater can keep targeting it without
+             rewiring. -->
+        <div id="timeline-home" hidden aria-hidden="true">
           <div class="timeline" id="timeline" aria-live="polite"></div>
-        </section>
+        </div>
 
         <section class="section section--run" aria-labelledby="run-title">
           <div class="run-card" id="run-card" data-state="idle">
-            <header class="run-card__head">
-              <h2 class="run-card__title" id="run-title">${trE('panel.runSection')}</h2>
-              <div class="run-card__chips" id="run-chips" aria-live="polite"></div>
-            </header>
-            <!-- Cost pill sits ABOVE the action button so the user sees the
-                 estimated cost before deciding to press RUN. -->
-            <button type="button" class="cost-pill" id="cost-pill" aria-haspopup="dialog" aria-label="${trE('cost.pillAria')}" hidden></button>
-            <button class="btn btn--primary btn--lg run-card__btn" id="btn-start" type="button" aria-disabled="true" aria-label="${trE('panel.runSectionAria')}">
+            <!-- Top meta row replaces the old <header> + cost-pill stack.
+                 We keep an sr-only h2 so the section retains its accessible
+                 name; the visible label was redundant (the chip text + the
+                 sticky position make the card's purpose obvious). -->
+            <h2 class="sr-only" id="run-title">${trE('panel.runSection')}</h2>
+            <div class="run-card__meta" aria-live="polite">
+              <div class="run-card__chips" id="run-chips"></div>
+              <button type="button" class="cost-pill cost-pill--inline" id="cost-pill" aria-haspopup="dialog" aria-label="${trE('cost.pillAria')}" hidden></button>
+            </div>
+            <button class="btn btn--primary run-card__btn" id="btn-start" type="button" aria-disabled="true" aria-label="${trE('panel.runSectionAria')}">
               <span aria-hidden="true" class="run-card__btn-icon">▶</span>
               <span class="run-card__btn-label">${trE('run.start')}</span>
             </button>

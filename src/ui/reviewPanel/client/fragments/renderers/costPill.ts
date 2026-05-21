@@ -1,15 +1,17 @@
 /**
- * Cost pill — surfaces the estimated cost of the review BEFORE the user
- * presses RUN. Reads from state.estimate (set by the host's 'estimate'
- * message). Renders into #cost-pill placed inside the run card chips row.
+ * Cost pill — surfaces the estimated review size BEFORE the user presses RUN.
+ * Reads from state.estimate (set by the host's 'estimate' message). Renders
+ * into #cost-pill placed inside the run card chips row.
  *
  * Two interaction modes:
- *   - Compact chip: shows "~95K tokens · ~6 min · $0.45 ref" (or just spinner
+ *   - Compact chip: shows "~350K tokens · ~5 min · CALIBRATED" (or a spinner
  *     while a request is in flight).
- *   - Click → opens a popover with the per-pass breakdown + factors.
+ *   - Click → opens a popover with the per-pass breakdown + bucket split
+ *     (fresh / cache creation / cache reuse / output).
  *
- * Tokens are the primary metric; USD reference is shown smaller with a
- * disclaimer for subscription users (they don't pay per-token).
+ * Tokens are the only metric we surface. We do NOT show USD figures:
+ * subscription users don't pay per token, and surfacing dollars created a
+ * misleading impression of the actual billing model.
  */
 export const COST_PILL = `
   // ── Triggering: ask the host for an estimate ─────────────────
@@ -55,10 +57,10 @@ export const COST_PILL = `
         lowTokens: msg.estimate.lowTokens,
         highTokens: msg.estimate.highTokens,
         worstCaseTokens: msg.estimate.worstCaseTokens,
-        centralUsd: msg.estimate.centralUsd,
-        lowUsd: msg.estimate.lowUsd,
-        highUsd: msg.estimate.highUsd,
-        worstCaseUsd: msg.estimate.worstCaseUsd,
+        totalFreshInputTokens: msg.estimate.totalFreshInputTokens || 0,
+        totalCacheCreationTokens: msg.estimate.totalCacheCreationTokens || 0,
+        totalCacheReadTokens: msg.estimate.totalCacheReadTokens || 0,
+        totalOutputTokens: msg.estimate.totalOutputTokens || 0,
         byPass: msg.estimate.byPass || [],
         factors: msg.estimate.factors || [],
         confidence: msg.estimate.confidence,
@@ -85,11 +87,19 @@ export const COST_PILL = `
     return Math.round(sec/60) + ' min';
   }
   function costPillTone(tokens){
-    // Heuristic thresholds tuned to typical subscription usage budgets.
-    // <50K = trivial, 50-200K = normal, 200-500K = large, >500K = very large.
-    if (tokens < 50000) return 'low';
-    if (tokens < 200000) return 'medium';
-    if (tokens < 500000) return 'high';
+    // Thresholds calibrated against the v3 cumulative-cache estimator
+    // (2026-05-21): the headline number includes cache_read, which is
+    // essentially free on a Claude subscription. Reference points from
+    // observed runs:
+    //   ~ 200K  = small fix on a single file
+    //   ~ 660K  = typical deep review on a small repo (~6% of a 5-hour cap)
+    //   ~ 1.5M  = medium-large review (8-12 files, deep + permute)
+    //   ~ 3M+   = unusually large, worth a confirmation
+    // Most healthy day-to-day reviews land in 'low' or 'medium' so the pill
+    // doesn't constantly broadcast alarm.
+    if (tokens < 300000) return 'low';
+    if (tokens < 1000000) return 'medium';
+    if (tokens < 3000000) return 'high';
     return 'very-high';
   }
   function renderCostPill(){
@@ -152,11 +162,44 @@ export const COST_PILL = `
              '<td class="tok">~'+fmtTokens(p.tokens)+'</td></tr>';
     }).join('');
     const factors = (est.factors || []).map(f => '<li>'+esc(f)+'</li>').join('');
+
+    // Bucket totals — what the model actually processes broken down by where
+    // it comes from. Cache reuse can be ~80% of the total compute when session
+    // reuse is on; surfacing this is how we earn the user's trust in the
+    // headline number ("~350K sounds like a lot, until you see 280K of it is
+    // free cache reads").
+    const fresh = est.totalFreshInputTokens || 0;
+    const cacheCreate = est.totalCacheCreationTokens || 0;
+    const cacheRead = est.totalCacheReadTokens || 0;
+    const output = est.totalOutputTokens || 0;
+    const bucketTotal = fresh + cacheCreate + cacheRead + output;
+    const pct = (v) => bucketTotal > 0 ? Math.round((v / bucketTotal) * 100) : 0;
+    const bucketsHtml =
+      '<table class="cost-breakdown__buckets">' +
+        '<tbody>' +
+          '<tr><td class="bucket-label">' + esc(tMsg('cost.bucket.fresh')) + '</td>' +
+              '<td class="bucket-val">~' + fmtTokens(fresh) + '</td>' +
+              '<td class="bucket-pct">' + pct(fresh) + '%</td></tr>' +
+          '<tr><td class="bucket-label">' + esc(tMsg('cost.bucket.cacheCreation')) + '</td>' +
+              '<td class="bucket-val">~' + fmtTokens(cacheCreate) + '</td>' +
+              '<td class="bucket-pct">' + pct(cacheCreate) + '%</td></tr>' +
+          '<tr><td class="bucket-label">' + esc(tMsg('cost.bucket.cacheReuse')) + '</td>' +
+              '<td class="bucket-val">~' + fmtTokens(cacheRead) + '</td>' +
+              '<td class="bucket-pct">' + pct(cacheRead) + '%</td></tr>' +
+          '<tr><td class="bucket-label">' + esc(tMsg('cost.bucket.output')) + '</td>' +
+              '<td class="bucket-val">~' + fmtTokens(output) + '</td>' +
+              '<td class="bucket-pct">' + pct(output) + '%</td></tr>' +
+        '</tbody>' +
+      '</table>';
+
     pop.innerHTML =
       '<div class="cost-breakdown__head">' +
         '<strong>'+esc(tMsg('cost.breakdownTitle'))+'</strong>' +
         '<button class="cost-breakdown__close" aria-label="'+escAttr(tMsg('cost.close'))+'">×</button>' +
       '</div>' +
+      '<div class="cost-breakdown__section-title">' + esc(tMsg('cost.bucketsTitle')) + '</div>' +
+      bucketsHtml +
+      '<div class="cost-breakdown__section-title cost-breakdown__section-title--gap">' + esc(tMsg('cost.byPassTitle')) + '</div>' +
       '<table class="cost-breakdown__table">' +
         '<colgroup>' +
           '<col class="pass-col"/>' +

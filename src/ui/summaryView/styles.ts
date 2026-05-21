@@ -309,6 +309,41 @@ details p, details ul{ padding: 0 var(--s-2) var(--s-2) }
 details ul{ padding-left: calc(var(--s-2) + var(--s-4)) }
 details p{ font-size: var(--t-xs); color: var(--fg-muted); line-height: 1.55 }
 
+/* Token usage breakdown — surfaced as a <details> on the finished-review
+   card. The headline summary line shows total + cache reuse %; expanding
+   reveals the 4-bucket split + a one-line honesty note explaining why the
+   total looks larger than the user's subscription "spend". */
+.tokens summary{ display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.tokens__hint{
+  font-size: var(--t-xs);
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.tokens__tbl{
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+  margin: var(--s-1) var(--s-2) 0;
+}
+.tokens__tbl td{
+  padding: 3px 6px;
+  border-bottom: 1px dashed color-mix(in srgb, var(--border) 50%, transparent);
+}
+.tokens__tbl tr:last-child td{ border-bottom: 0 }
+.tokens__tbl td.num{ text-align: right; width: 28% }
+.tokens__tbl td.pct{ text-align: right; width: 16%; color: var(--fg-muted) }
+.tokens__note{
+  margin: var(--s-2) var(--s-2) var(--s-1);
+  padding: 8px 10px;
+  font-size: 10px;
+  color: var(--fg-muted);
+  line-height: 1.5;
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  border-left: 3px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: var(--r-sm);
+}
+
 /* History — each review is rendered as its own self-contained mini-card
    stacked inside the section card. A 3px verdict-tinted strip on the left
    edge gives instant outcome recognition at a glance; hover lifts the card
@@ -344,6 +379,80 @@ details p{ font-size: var(--t-xs); color: var(--fg-muted); line-height: 1.55 }
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
 }
+.card__h-spacer{ flex: 1 1 auto }
+/* Header trash button — sits at the right edge of the "Recent reviews"
+ * card header. Muted by default, switches to the danger tone on hover so
+ * the destructive intent is communicated only when targeted. */
+.card__h-clear{
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  color: var(--fg-subtle);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.card__h-clear:hover{
+  background: color-mix(in srgb, var(--sev-critical, #e34) 14%, transparent);
+  color: var(--sev-critical, #e34);
+}
+.card__h-clear:focus-visible{
+  outline: 1px solid color-mix(in srgb, var(--sev-critical, #e34) 60%, transparent);
+  outline-offset: 1px;
+}
+
+/* Per-row delete button — sits inline at the right edge of the bottom row,
+ * next to the "ago" timestamp. Hidden by default so the row is calm at
+ * rest; revealed on hover/focus-within. The "ago" text is the natural
+ * right-edge anchor; the button pushes past it via margin-left:auto so
+ * it always lands at the same X coordinate across rows.
+ *
+ * Visibility tuning: a prior pass tried both --fg-subtle and a
+ * semi-transparent background — both rendered as a barely-perceptible
+ * smudge on the dark theme. We now lean on a solid --bg + 1px border so
+ * the trash icon reads as a real affordance, with hover escalating to
+ * the danger tint. */
+.hist__delete{
+  display: inline-flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
+  margin-left: 4px;
+  width: 22px; height: 22px;
+  padding: 0;
+  background: color-mix(in srgb, var(--bg, #000) 80%, transparent);
+  border: 1px solid color-mix(in srgb, var(--fg) 18%, transparent);
+  border-radius: 5px;
+  color: var(--fg-muted);
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.9);
+  transition: opacity 140ms ease, transform 140ms ease,
+              background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.hist__card:hover .hist__delete,
+.hist__card:focus-within .hist__delete,
+.hist__delete:focus-visible{
+  opacity: 1;
+  transform: scale(1);
+}
+.hist__delete:hover{
+  background: color-mix(in srgb, var(--sev-critical, #e34) 18%, var(--bg));
+  border-color: color-mix(in srgb, var(--sev-critical, #e34) 60%, transparent);
+  color: var(--sev-critical, #e34);
+}
+.hist__delete:active{
+  transform: scale(0.94);
+}
+.hist__delete:focus-visible{
+  outline: 1px solid color-mix(in srgb, var(--sev-critical, #e34) 70%, transparent);
+  outline-offset: 1px;
+}
+/* On touch / hover-less devices the affordance must be permanent (no
+ * mouse to trigger the hover reveal). */
+@media (hover: none){
+  .hist__delete{ opacity: .9; transform: scale(1) }
+}
 
 /* ── Mini-card per review ──────────────────────────────────────── */
 .hist__card{
@@ -369,6 +478,12 @@ details p{ font-size: var(--t-xs); color: var(--fg-muted); line-height: 1.55 }
   outline: none;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
 }
+/* Allow tooltips inside the card (.tip popovers on token chip or verdict
+ * badge) to render outside the card's bounds when interaction is active.
+ * Default overflow:hidden is needed for the verdict-tinted strip to respect
+ * the border-radius at rest. */
+.hist__card:hover,
+.hist__card:focus-within{ overflow: visible }
 .hist__card:active{
   transform: translateY(0);
 }
@@ -535,6 +650,20 @@ details p{ font-size: var(--t-xs); color: var(--fg-muted); line-height: 1.55 }
 }
 .hist__sev--clean .hist__sev-dot{ background: var(--sev-nit) }
 
+.hist__tokens{
+  font-size: 10px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  white-space: nowrap;
+  cursor: help;
+}
+.hist__tokens-cache{
+  color: color-mix(in srgb, var(--fg-muted) 70%, transparent);
+}
+
 .hist__ago{
   color: var(--fg-subtle);
   font-size: 10px;
@@ -599,4 +728,25 @@ details p{ font-size: var(--t-xs); color: var(--fg-muted); line-height: 1.55 }
 .tip--end{ left: auto; right: 0 }
 .tip__title{ font-weight: 600; color: var(--fg) }
 .tip__hint{ color: var(--fg-muted) }
+.tip__hint--muted{ font-size: 10px; opacity: 0.85 }
+
+/* Token-breakdown variant — wider so the 4-bucket table doesn't wrap, and
+   the table itself uses tabular-nums so the columns stay aligned across rows.
+   The separator row visually divides the "billed compute" group (fresh +
+   cache creation + output) from the cache_read row, which is free on a
+   subscription. */
+.tip--tokens{ min-width: 260px; max-width: 320px }
+.tip__tbl{
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--t-xs);
+}
+.tip__tbl td{ padding: 2px 4px }
+.tip__tbl td.num{ text-align: right; width: 30% }
+.tip__tbl td.pct{ text-align: right; width: 18%; color: var(--fg-muted); font-size: 10px }
+.tip__tbl-sep td{
+  border-top: 1px dashed color-mix(in srgb, var(--border) 50%, transparent);
+  padding-top: 4px;
+}
 `;

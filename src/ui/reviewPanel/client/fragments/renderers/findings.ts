@@ -87,8 +87,19 @@ export const FINDINGS = `
     }
     // The wrap as a whole only matters once there are findings or a finished
     // review — without that we want the welcome panel to own the right pane.
+    // While a review is running we hide BOTH filters and the findings grid:
+    // the user explicitly asked for a clean reveal at the end (critique can
+    // drop/merge findings, so a partial reveal would mislead).
     var wrap = $('#filters-wrap');
-    if (wrap) wrap.hidden = !state.result && state.findings.length === 0;
+    if (wrap) wrap.hidden = state.isRunning || (!state.result && state.findings.length === 0);
+    if (state.isRunning){
+      // Force the grid empty so any buffered finding that somehow made it
+      // through (e.g. a no-pass-tag legacy event) does not flash on screen.
+      // We still render the right-pane state surface so the cinematic panel
+      // takes over.
+      renderRightPaneState();
+      return;
+    }
     // The right-pane "state surface" (welcome / in-progress / message) owns
     // the empty modes. Keep this renderer focused on findings; the surface
     // renderer figures out what to show based on state.isRunning,

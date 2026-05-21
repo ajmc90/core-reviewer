@@ -217,6 +217,94 @@ function renderQuickActions(s: ViewState): string {
     </section>`;
 }
 
+/**
+ * Render the token chip on a history mini-card. The chip itself is compact
+ * (total + cache %); hovering reveals a rich .tip popover with the full 4-
+ * bucket breakdown so users can see exactly what portion was billed compute
+ * vs free cache reuse. Returns empty string for entries without persisted
+ * metrics (old cached history).
+ *
+ * The non-cached compute (fresh + cache_creation) is what actually counts
+ * against a Claude subscription's usage cap — that's the number we lead with
+ * in the tooltip body, framed as "billed compute", so users get a clear
+ * "what did this run actually cost me?" answer.
+ */
+function renderTokenChip(e: HistoryEntry, lang: Lang): string {
+  if (typeof e.totalTokens !== 'number' || e.totalTokens <= 0) return '';
+  const total = e.totalTokens;
+  const fresh = e.freshInputTokens ?? 0;
+  const cacheCreate = e.cacheCreationTokens ?? 0;
+  const cacheRead = e.cacheReadTokens ?? 0;
+  const output = e.outputTokens ?? 0;
+  const billed = fresh + cacheCreate + output;     // what the user "pays" against the cap
+  const pct = (v: number) => total > 0 ? Math.round((v / total) * 100) : 0;
+  const cachePct = e.cacheReusePct ?? pct(cacheRead);
+  // If we have NO bucket detail (older entry), fall back to the simple
+  // tooltip — better than rendering an empty popover.
+  const hasBuckets = fresh + cacheCreate + cacheRead + output > 0;
+  if (!hasBuckets) {
+    return `<span class="hist__tokens" title="${esc(t('summary.tokensChipTitle', lang, { pct: cachePct }))}">${esc(fmtTokensShort(total))}<span class="hist__tokens-cache"> · ${cachePct}%</span></span>`;
+  }
+  const tipBody = /* html */ `
+    <span class="tip__title">${esc(t('summary.tokensTipTitle', lang, { total: fmtTokensShort(total) }))}</span>
+    <span class="tip__hint">${esc(t('summary.tokensTipBilled', lang, { billed: fmtTokensShort(billed) }))}</span>
+    <table class="tip__tbl">
+      <tr><td>${esc(t('summary.tokensFresh', lang))}</td><td class="num">${fmtTokensShort(fresh)}</td><td class="pct">${pct(fresh)}%</td></tr>
+      <tr><td>${esc(t('summary.tokensCacheCreation', lang))}</td><td class="num">${fmtTokensShort(cacheCreate)}</td><td class="pct">${pct(cacheCreate)}%</td></tr>
+      <tr class="tip__tbl-sep"><td>${esc(t('summary.tokensCacheRead', lang))}</td><td class="num">${fmtTokensShort(cacheRead)}</td><td class="pct">${pct(cacheRead)}%</td></tr>
+      <tr><td>${esc(t('summary.tokensOutput', lang))}</td><td class="num">${fmtTokensShort(output)}</td><td class="pct">${pct(output)}%</td></tr>
+    </table>
+    <span class="tip__hint tip__hint--muted">${esc(t('summary.tokensTipFooter', lang))}</span>`;
+  return /* html */ `
+    <span class="hist__tokens tip-host" tabindex="0">
+      ${esc(fmtTokensShort(total))}<span class="hist__tokens-cache"> · ${cachePct}%</span>
+      <span class="tip tip--above tip--end tip--tokens" role="tooltip">${tipBody}</span>
+    </span>`;
+}
+
+function fmtTokensShort(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '0';
+  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M';
+  if (n >= 10_000) return Math.round(n / 1000) + 'k';
+  if (n >= 1_000) return (n / 1000).toFixed(1) + 'k';
+  return String(Math.round(n));
+}
+
+/**
+ * Render the token-usage breakdown for a finished review. Shows the headline
+ * total + a 4-bucket split (fresh / cache_creation / cache_read / output) so
+ * the user can see WHY the number is what it is — most of the compute on a
+ * deep review is cache reuse (free to them on a subscription).
+ *
+ * Returns empty string for old cached results that predate metrics being
+ * persisted on ReviewResult.
+ */
+function renderTokenBreakdown(s: ViewState): string {
+  const m = s.result?.metrics;
+  if (!m || m.totalTokens <= 0) return '';
+  const total = m.totalTokens;
+  const fresh = m.totalFreshInputTokens;
+  const cacheCreate = m.totalCacheCreationTokens;
+  const cacheRead = m.totalCacheReadTokens;
+  const output = m.totalOutputTokens;
+  const pct = (v: number) => total > 0 ? Math.round((v / total) * 100) : 0;
+  const { lang } = s;
+  return /* html */ `
+    <details class="tokens">
+      <summary>
+        ${esc(t('summary.tokensTitle', lang, { total: fmtTokensShort(total) }))}
+        <span class="tokens__hint">${esc(t('summary.tokensCacheHint', lang, { pct: pct(cacheRead) }))}</span>
+      </summary>
+      <table class="tokens__tbl">
+        <tr><td>${esc(t('summary.tokensFresh', lang))}</td><td class="num">${fmtTokensShort(fresh)}</td><td class="pct">${pct(fresh)}%</td></tr>
+        <tr><td>${esc(t('summary.tokensCacheCreation', lang))}</td><td class="num">${fmtTokensShort(cacheCreate)}</td><td class="pct">${pct(cacheCreate)}%</td></tr>
+        <tr><td>${esc(t('summary.tokensCacheRead', lang))}</td><td class="num">${fmtTokensShort(cacheRead)}</td><td class="pct">${pct(cacheRead)}%</td></tr>
+        <tr><td>${esc(t('summary.tokensOutput', lang))}</td><td class="num">${fmtTokensShort(output)}</td><td class="pct">${pct(output)}%</td></tr>
+      </table>
+      <p class="tokens__note">${esc(t('summary.tokensNote', lang))}</p>
+    </details>`;
+}
+
 function renderLastResult(s: ViewState): string {
   if (!s.result) return '';
   const { lang, result } = s;
@@ -249,6 +337,7 @@ function renderLastResult(s: ViewState): string {
       ${summary.executiveSummary ? `<details><summary>${esc(t('summary.executiveSummary', lang))}</summary><p>${esc(summary.executiveSummary)}</p></details>` : ''}
       ${summary.topConcerns.length ? `<details><summary>${esc(t('summary.topConcerns', lang, { count: summary.topConcerns.length }))}</summary><ul>${summary.topConcerns.map((c) => `<li>${esc(c)}</li>`).join('')}</ul></details>` : ''}
       ${summary.strengths.length ? `<details><summary>${esc(t('summary.strengths', lang, { count: summary.strengths.length }))}</summary><ul>${summary.strengths.map((c) => `<li>${esc(c)}</li>`).join('')}</ul></details>` : ''}
+      ${renderTokenBreakdown(s)}
       <div class="card__actions">
         <button class="btn btn--ghost btn--sm" data-act="export" type="button" title="${esc(t('summary.exportTitle', lang))}">
           ${esc(t('summary.export', lang))}
@@ -297,6 +386,12 @@ function renderHistory(s: ViewState): string {
         ? `<span class="hist__counts">${counts.join('')}</span>`
         : `<span class="hist__sev hist__sev--clean" title="${esc(t('summary.noCriticalOrMajor', lang))}"><span class="hist__sev-dot" aria-hidden="true"></span><span class="hist__sev-n">${esc(t('summary.clean', lang))}</span></span>`;
 
+      // Token chip + cache reuse % — only when persisted (newer entries).
+      // Communicates compute size at a glance; the rich tooltip on hover
+      // breaks down the 4 buckets so the user sees exactly what portion was
+      // billed compute vs free cache reuse.
+      const tokenChip = renderTokenChip(e, lang);
+
       const verdictBadge = renderVerdictBadge(
         e.verdict,
         `<span class="hist__verdict-ico" aria-hidden="true">${verdictGlyph(e.verdict)}</span><span class="hist__verdict-text">${esc((e.verdict || '').toUpperCase())}</span>`,
@@ -305,6 +400,28 @@ function renderHistory(s: ViewState): string {
         { rawHtml: true },
       );
 
+      // Per-row delete button. data-delete carries the entry id; the client
+      // script stops event propagation on click so the parent <li>'s
+      // data-recall doesn't also fire (which would reopen the review the
+      // user is trying to forget). Hover-revealed on desktop, always-visible
+      // on touch (no :hover) — the CSS handles both. Trash icon (not an X)
+      // because the X reads as "close" in this position; the trash icon is
+      // unambiguous about destructive intent at small sizes.
+      const deleteBtn = /* html */ `
+        <button class="hist__delete"
+                type="button"
+                data-delete="${esc(e.id)}"
+                title="${esc(t('summary.deleteHistoryTitle', lang))}"
+                aria-label="${esc(t('summary.deleteHistoryAria', lang))}">
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+            <path fill="currentColor" d="M6.5 1.5h3a.5.5 0 0 1 .5.5V3h3.25a.5.5 0 0 1 0 1H12.6l-.55 8.78A2 2 0 0 1 10.06 14.5H5.94a2 2 0 0 1-1.99-1.72L3.4 4H2.75a.5.5 0 0 1 0-1H6V2a.5.5 0 0 1 .5-.5zM7 3h2v-.5H7V3zM4.41 4l.54 8.65a1 1 0 0 0 1 .85h4.1a1 1 0 0 0 1-.85L11.59 4H4.41zm2.34 1.75a.5.5 0 0 1 .5.5v5.5a.5.5 0 0 1-1 0v-5.5a.5.5 0 0 1 .5-.5zm2.5 0a.5.5 0 0 1 .5.5v5.5a.5.5 0 0 1-1 0v-5.5a.5.5 0 0 1 .5-.5z"/>
+          </svg>
+        </button>`;
+      // The delete button sits at the right edge of the bottom row, NOT
+      // floated absolute over the top-right corner. The absolute placement
+      // overlapped the verdict pill (a known visual collision called out
+      // by the user). Inline placement keeps it clearly separate, always
+      // in the same spot across rows, and aligned with the "ago" timestamp.
       return /* html */ `
         <li class="hist__card" data-recall="${esc(e.id)}" data-verdict="${esc(verdictV)}" role="button" tabindex="0" aria-label="${esc(t('summary.recallAria', lang, { head: e.headBranch, base: e.baseBranch, verdict: (e.verdict || '').toUpperCase(), ago }))}">
           <span class="hist__card-strip" aria-hidden="true"></span>
@@ -319,17 +436,34 @@ function renderHistory(s: ViewState): string {
             </div>
             <div class="hist__row hist__row--bot">
               ${countsHtml}
+              ${tokenChip}
               <span class="hist__ago" title="${esc(new Date(e.finishedAt).toLocaleString())}">${esc(ago)}</span>
+              ${deleteBtn}
             </div>
           </div>
         </li>`;
     })
     .join('');
+  // Header trash button — sits next to the count, only renders when there is
+  // at least one entry (we already early-return above when entries is empty).
+  // data-act='clearHistory' uses the same dispatch as the other card actions.
+  const clearAllBtn = /* html */ `
+    <button class="card__h-clear"
+            type="button"
+            data-act="clearHistory"
+            title="${esc(t('summary.clearHistoryTitle', lang))}"
+            aria-label="${esc(t('summary.clearHistory', lang))}">
+      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+        <path fill="currentColor" d="M6 1.5A.5.5 0 0 1 6.5 1h3a.5.5 0 0 1 .5.5V2h3.5a.5.5 0 0 1 0 1H13l-.6 9.6A2 2 0 0 1 10.4 14H5.6a2 2 0 0 1-2-1.4L3 3h-.5a.5.5 0 0 1 0-1H6v-.5zM4 3l.6 9.5a1 1 0 0 0 1 1h4.8a1 1 0 0 0 1-1L12 3H4zm2.5 2a.5.5 0 0 1 .5.5v5a.5.5 0 0 1-1 0v-5a.5.5 0 0 1 .5-.5zm3 0a.5.5 0 0 1 .5.5v5a.5.5 0 0 1-1 0v-5a.5.5 0 0 1 .5-.5z"/>
+      </svg>
+    </button>`;
   return /* html */ `
     <section class="card card--history">
       <h4 class="card__h">
         <span class="card__h-text">${esc(t('summary.history', lang))}</span>
         <span class="card__h-count" aria-label="${esc(t('summary.historyCountAria', lang, { count: entries.length }))}">${entries.length}</span>
+        <span class="card__h-spacer" aria-hidden="true"></span>
+        ${clearAllBtn}
       </h4>
       <ul class="hist">${items}</ul>
     </section>`;
