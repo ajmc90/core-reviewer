@@ -34,7 +34,7 @@ No API key. No extra cost. Just your existing Claude subscription.
 - **💰 Honest pre-flight estimate** — a cost pill shows projected **tokens · wall-clock** for *this* diff with *these* passes, split into a four-bucket breakdown (`fresh · cache creation · cache reuse · output`). A `cold / partial / calibrated` badge tells you how trustworthy it is, and a confirmation modal only fires for runs that would actually bite into your subscription window (≈3M effective tokens). No dollar figure — subscription users don't pay per token, so surfacing one would be misleading.
 - **📈 Self-calibrating** — every pass records real telemetry; after 5+ runs a per-workspace regression replaces cold-start heuristics so estimates tighten for *your* repo + *your* machine.
 - **🎬 Cinematic run experience** — while a review runs the right pane becomes a dedicated stage: phase eyebrow, elapsed timer, four-segment progress bar, a live signals strip (tokens · files · passes · discoveries · elapsed) and the per-pass activity timeline. Findings stay sealed behind a curtain until critique finishes — no flicker of findings that critique would later drop or merge.
-- **♻ Session reuse** — passes share a Claude CLI session (`--session-id` / `--resume`), reusing the prompt cache and cutting review cost ~60-70% on large diffs.
+- **♻ Phase-scoped session reuse** — passes inside the same phase share a Claude CLI session (`--session-id` / `--resume`) and reset at phase boundaries to avoid quadratic transcript growth. Combined with selective raw vs. enriched diff routing per pass: **~65% fewer effective tokens** vs. running passes in isolation.
 - **🌿 Branch freshness gate** — one-click ff-only **Pull** for base + head, and a pre-flight check that flags stale branches (local behind upstream, head behind base, last fetch > 6h) with an inline banner. When the cost-confirm modal already fires the warnings ride inside it; otherwise a small dedicated modal offers *Pull then review* / *Review anyway* — never two interrupts back to back.
 - **⏸ Pause, resume & retry** — failed or cancelled reviews snapshot themselves; one-click Resume with per-pass Retry.
 - **🔁 Apply Fix preview** — fixes open as a VS Code diff editor; edit the right side, then Apply or Discard from the title bar.
@@ -161,9 +161,21 @@ Every completed pass emits a telemetry record (four token buckets, cost, cache s
 
 ## Session reuse
 
-With session reuse on (default), the orchestrator opens **two** Claude CLI sessions per review — `withTools` (structural pass only) and `noTools` (everything else) — and threads `--session-id` / `--resume` so the prompt cache survives across passes. The CLI reports the saving as cache-read tokens (typically 10× cheaper than fresh input); empirically **~60-70% cost reduction** vs. spawning isolated processes.
+With session reuse on (default), the orchestrator opens **two** Claude CLI sessions per review — `withTools` (structural pass only) and `noTools` (everything else) — and threads `--session-id` / `--resume` so the prompt cache survives across passes within a phase. The CLI reports the saving as cache-read tokens (typically 10× cheaper than fresh input).
 
-If `--resume` ever fails (expired or corrupted session), the orchestrator resets that session and the next pass starts fresh — the review keeps running. Toggle via the Advanced Options panel or `claudeReviewer.useSessionReuse`; disable only if you suspect cross-pass interference.
+**Phase-scoped by default.** Sessions reset at each phase boundary (structural → specialists → completeness → critique) rather than spanning the entire review. This kills the quadratic transcript growth `--resume` would otherwise produce — every pass in a phase reuses the cached prompt, but a later phase doesn't drag the full prior transcript along as fresh input. The scope is controlled by `claudeReviewer.sessionReuseScope`:
+
+| Value | Behavior |
+|---|---|
+| `within-phase` *(default)* | Reset at each phase boundary. Best balance for typical reviews. |
+| `all` | Legacy behavior — one session across all passes. Larger reviews may pay a quadratic penalty. |
+| `off` | No reuse; each pass spawns a fresh CLI process. |
+
+**Selective diff routing.** Not every pass needs full file context. Structural, explore and critique receive the **enriched diff** (full file contents around each hunk); specialists (security / performance / a11y / tests) and completeness (gaps / permute) receive the **raw diff** instead. Accessibility gets enriched diff filtered to UI files only. This is the other half of the savings — measured on a sample repo, the combination drops effective tokens from **1.33M → 0.45M (-66%)** across two independent runs with equivalent or better finding quality.
+
+**Per-pass telemetry** is emitted to the output channel with input bucket breakdown (`in/cache_read/cache_create/out`) and session id, so any future regression in transcript growth is immediately visible.
+
+If `--resume` ever fails (expired or corrupted session), the orchestrator resets that session and the next pass starts fresh — the review keeps running. Toggle the master switch via the Advanced Options panel or `claudeReviewer.useSessionReuse`; switch scopes via `claudeReviewer.sessionReuseScope`.
 
 ---
 
@@ -175,12 +187,14 @@ Reviewing a branch whose local copy is out of date can produce misleading findin
 |---|---|---|
 | **Local base behind its upstream** | `git fetch` pulled new commits on `origin/main` that aren't on your local `main` yet | *Pull now* (ff-only) |
 | **Local head behind its upstream** | Your feature branch's local copy is behind `origin/<feature>` | *Pull now* (ff-only) |
-| **Head behind base** | The branch you're reviewing is missing recent base commits | Rebase / merge — *Pull now* doesn't help here, so it's not offered |
+| **Head behind base** | The branch you're reviewing is missing recent base commits | *Sync…* menu (Merge / Rebase) on the banner — integrates base into the currently checked-out head |
 | **Last fetch > 6h ago** | The cached remote state may be stale; nothing else lit up but the data is old | *Fetch* |
 
 The banner sits between the ahead-behind pill and the run card, uses the **sev-major** amber tone (not red — this is a nudge, not a hard error), and is dismissable per `(base, head)` pair. The dismiss bit doesn't bypass the pre-start gate: at the moment you hit RUN, staleness re-surfaces either *inside* the cost-confirm modal (when one would fire anyway) or as a small dedicated modal with three actions — *Pull, then review* (chains the pull and the run), *Review anyway* (acknowledged risk), or *Cancel*. Designed to avoid stacking two interrupts back to back.
 
 The dedicated **Pull** button next to *Fetch* in the branch picker uses `git fetch <remote> <remoteBranch>:<localBranch>` instead of `git pull`, so it can fast-forward both branches without checking either of them out — safe to run while your working tree is on a third branch or has uncommitted changes. Refuses to create merge commits: if the local branch has diverged from its upstream, you'll see a clear message explaining the manual rebase / merge needed.
+
+When the head is behind the base, the staleness banner offers a **Sync…** menu (Merge / Rebase / Cancel) that integrates the base into the head *without* requiring you to drop to a terminal. It only runs while the head is actually checked out, the working tree is clean, and the base resolves — and it auto-aborts on conflict so the tree always returns to a known state. Conflict detection inspects `MERGE_HEAD` / `rebase-merge` / `rebase-apply` directly (git's stderr varies by locale and version, so we don't grep it).
 
 ---
 
@@ -255,7 +269,8 @@ The dedicated **Pull** button next to *Fetch* in the branch picker uses `git fet
 | `claudeReviewer.contextFiles` | `[CLAUDE.md, README.md, CONTRIBUTING.md, ARCHITECTURE.md]` | Project docs Claude always reads |
 | `claudeReviewer.ignoreGlobs` | sensible defaults | Glob patterns to exclude from the review entirely |
 | `claudeReviewer.contextExcludeGlobs` | lockfiles + snapshots | Glob patterns whose **content** is omitted from the prompt context but whose files still appear in the changed-files list. Stops auto-generated content (lockfiles, `__snapshots__`, generated locales) from inflating the prompt without informing the review. Distinct from `ignoreGlobs`. |
-| `claudeReviewer.useSessionReuse` | `true` | Reuse the Claude CLI session between passes to share prompt-cache hits. Cuts review cost ~60-70%. Toggleable from the Advanced Options panel. |
+| `claudeReviewer.useSessionReuse` | `true` | Master switch for Claude CLI session reuse between passes. Combined with selective diff routing, cuts effective tokens ~65%. Toggleable from the Advanced Options panel. |
+| `claudeReviewer.sessionReuseScope` | `within-phase` | Scope of session reuse: `within-phase` resets at each phase boundary (avoids quadratic transcript growth), `all` keeps one session for the whole review (legacy), `off` disables reuse. |
 | `claudeReviewer.developerDiagnostics` | `false` | Emit a structured per-finding dump (`[devfinding] {...}`) plus per-pass finding summaries to the output channel at end of run, for A/B comparing prompt or cost-saving changes against a baseline. Toggleable from the Advanced Options panel. |
 | `claudeReviewer.cliTimeoutMs` | `600000` | Per-pass CLI timeout |
 | `claudeReviewer.includeUntrackedFiles` | `false` | Include untracked files in the review |

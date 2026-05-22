@@ -2,7 +2,7 @@
   "name": "claude-branch-reviewer",
   "displayName": "Claude Branch Reviewer — AI Code Review",
   "description": "%description%",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "publisher": "ajmc90",
   "icon": "media/icon.png",
   "engines": {

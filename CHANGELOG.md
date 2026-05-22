@@ -5,6 +5,21 @@ All notable changes to **Claude Branch Reviewer** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] — 2026-05-22
+
+### Added
+- **Sync head with base from the staleness banner** — when the head branch is behind the base, the banner now offers a **Sync…** menu (Merge / Rebase / Cancel) that integrates the base into the currently checked-out head without dropping to a terminal. Runs only while the head is checked out, the working tree is clean, and the base resolves; auto-aborts on conflict so the tree always returns to a known state. Conflict detection inspects `MERGE_HEAD` / `rebase-merge` / `rebase-apply` directly so it's locale- and version-independent.
+- **`claudeReviewer.sessionReuseScope` setting** — controls how widely a Claude CLI session is reused: `within-phase` (default) resets at each phase boundary, `all` keeps the legacy single-session behavior, `off` disables reuse entirely.
+- **Per-pass CLI log line with bucket breakdown** — the output channel now records `in/cache_read/cache_create/out` token counts and session id for every pass, making future regressions in transcript growth immediately visible.
+
+### Changed
+- **Phase-scoped session reuse is the new default** — sessions reset at each phase boundary (structural → specialists → completeness → critique) rather than spanning the entire review. Kills the quadratic transcript growth `--resume` produced when carrying the full prior transcript into every later phase. Legacy whole-review reuse is still available as `sessionReuseScope: "all"`.
+- **Selective diff routing per pass** — specialists (security / performance / a11y / tests) and completeness (gaps / permute) now receive the **raw diff** instead of the enriched diff; accessibility gets the enriched diff filtered to UI files only. Structural, explore and critique still receive the full enriched diff. Combined with phase-scoped sessions, effective tokens drop **~65%** (measured 1.33M → 0.45M across two independent runs with equivalent or better finding quality).
+- **Specialists honor the user-selected reasoning depth** — previously hardcoded to `deep`, now respect the `fast / balanced / deep / obsessive` setting from the Advanced Options panel.
+
+### Fixed
+- **`pullFfOnly` when the target is the currently checked-out HEAD** — the `fetch <remote> <rb>:<lb>` refspec form is refused by git in that case, so we fall back to `fetch + merge --ff-only`. Also falls back to `origin/<branch>` when no upstream is configured.
+
 ## [0.5.0] — 2026-05-21
 
 ### Added
