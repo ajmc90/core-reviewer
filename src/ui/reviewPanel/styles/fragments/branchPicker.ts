@@ -220,6 +220,66 @@ export const BRANCH_PICKER_CSS = String.raw`
   left: var(--s-2);
   color: var(--sev-major);
 }
+.stale-banner__fix{
+  display: inline-block;
+  margin-left: var(--s-2);
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  vertical-align: baseline;
+}
+.stale-banner__fix--pull{
+  background: color-mix(in srgb, var(--sev-info, #3a8bd1) 18%, transparent);
+  color: var(--sev-info, #3a8bd1);
+}
+.stale-banner__fix--manual{
+  background: color-mix(in srgb, var(--sev-major) 18%, transparent);
+  color: var(--sev-major);
+}
+.stale-banner__sync{
+  margin-left: var(--s-2);
+  vertical-align: baseline;
+}
+.stale-banner__sync[aria-disabled="true"]{
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.sync-menu{
+  z-index: 1000;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.18);
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: 4px;
+  font-size: 12px;
+}
+.sync-menu__item{
+  background: transparent;
+  border: 0;
+  color: var(--fg);
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  font: inherit;
+}
+.sync-menu__item:hover,
+.sync-menu__item:focus{
+  background: var(--bg-hover, rgba(127,127,127,0.12));
+  outline: none;
+}
+.sync-menu__item--cancel{
+  color: var(--fg-muted);
+  border-top: 1px solid var(--border);
+  margin-top: 2px;
+  padding-top: 8px;
+  border-radius: 0 0 4px 4px;
+}
 .stale-banner__actions{
   display: flex;
   gap: var(--s-2);

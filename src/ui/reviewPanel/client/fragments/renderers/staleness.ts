@@ -137,13 +137,39 @@ export const STALENESS = `
       actions.push('<button type="button" class="btn btn--xs btn--primary" data-stale-action="fetch">' + esc(tMsg('stale.actionFetch')) + '</button>');
     }
     actions.push('<button type="button" class="btn btn--xs btn--ghost" data-stale-action="dismiss">' + esc(tMsg('stale.actionDismiss')) + '</button>');
+    // Per-row hint + inline action. baseBehindUpstream / headBehindUpstream
+    // get the "Pull fixes this" hint (the global Pull button below handles
+    // them). headBehindBase gets an inline "Sync…" button that opens a
+    // merge/rebase chooser — but only if HEAD is the selected head branch.
+    // When HEAD is elsewhere, we show a disabled button with a tooltip
+    // telling the user what to check out — same shape, clearer guidance.
+    const headIsCheckedOut = state.currentBranch && state.currentBranch === state.selectedHead;
+    const rowHtml = (r) => {
+      let suffix = '';
+      if (r.kind === 'baseBehindUpstream' || r.kind === 'headBehindUpstream'){
+        suffix = ' <span class="stale-banner__fix stale-banner__fix--pull">' + esc(tMsg('stale.fixHintPull')) + '</span>';
+      } else if (r.kind === 'headBehindBase'){
+        suffix = ' <span class="stale-banner__fix stale-banner__fix--manual">' + esc(tMsg('stale.fixHintManual')) + '</span>';
+        const busy = state.pulling || state.syncing;
+        const disabled = busy || !headIsCheckedOut;
+        const titleAttr = !headIsCheckedOut
+          ? ' title="' + escAttr(tMsg('stale.syncNotOnHead', {head: state.selectedHead || ''})) + '"'
+          : '';
+        suffix += ' <button type="button" class="btn btn--xs btn--ghost stale-banner__sync"' +
+          (disabled ? ' aria-disabled="true"' : '') +
+          ' data-stale-action="sync-open"' + titleAttr + '>' +
+          esc(state.syncing ? tMsg('stale.syncing') : tMsg('stale.syncMenu')) +
+          '</button>';
+      }
+      return '<li>' + esc(r.text) + suffix + '</li>';
+    };
     el.innerHTML =
       '<div class="stale-banner__head">' +
         '<span class="stale-banner__icon" aria-hidden="true">⚠</span>' +
         '<strong class="stale-banner__title">' + esc(tMsg('stale.bannerTitle')) + '</strong>' +
       '</div>' +
       '<ul class="stale-banner__rows">' +
-        rows.map(r => '<li>' + esc(r.text) + '</li>').join('') +
+        rows.map(rowHtml).join('') +
       '</ul>' +
       '<div class="stale-banner__actions">' + actions.join('') + '</div>';
   }
@@ -170,8 +196,64 @@ export const STALENESS = `
     vscode.postMessage({type:'pullBranches', branches: candidates});
   }
 
+  /**
+   * Tiny popover anchored to the "Sync…" button: lets the user pick merge
+   * or rebase before we actually mutate the working tree. No keyboard trap
+   * or backdrop — click outside or pick Cancel to dismiss. The host enforces
+   * all preconditions, so this is purely a strategy chooser.
+   */
+  function openSyncMenu(anchor){
+    const existing = document.getElementById('sync-menu');
+    if (existing){ existing.remove(); return; }
+    if (!state.selectedHead || !state.selectedBase) return;
+    if (state.pulling || state.syncing) return;
+    const head = state.selectedHead, base = state.selectedBase;
+    const menu = document.createElement('div');
+    menu.id = 'sync-menu';
+    menu.className = 'sync-menu';
+    menu.setAttribute('role', 'menu');
+    menu.innerHTML =
+      '<button type="button" class="sync-menu__item" role="menuitem" data-sync-pick="merge">' +
+        esc(tMsg('stale.syncMerge', {base: base, head: head})) +
+      '</button>' +
+      '<button type="button" class="sync-menu__item" role="menuitem" data-sync-pick="rebase">' +
+        esc(tMsg('stale.syncRebase', {head: head, base: base})) +
+      '</button>' +
+      '<button type="button" class="sync-menu__item sync-menu__item--cancel" role="menuitem" data-sync-pick="cancel">' +
+        esc(tMsg('stale.syncCancel')) +
+      '</button>';
+    document.body.appendChild(menu);
+    // Anchor below the button. If it would overflow the viewport, flip above.
+    const r = anchor.getBoundingClientRect();
+    menu.style.position = 'fixed';
+    menu.style.left = Math.max(8, r.left) + 'px';
+    const mh = menu.getBoundingClientRect().height;
+    const wantTop = r.bottom + 4;
+    const top = (wantTop + mh > window.innerHeight - 8) ? Math.max(8, r.top - mh - 4) : wantTop;
+    menu.style.top = top + 'px';
+
+    const close = () => { menu.remove(); document.removeEventListener('click', onOutside, true); };
+    const onOutside = (e) => {
+      const tg = e.target instanceof HTMLElement ? e.target : null;
+      if (!tg || !menu.contains(tg)) close();
+    };
+    setTimeout(() => document.addEventListener('click', onOutside, true), 0);
+
+    menu.addEventListener('click', (e) => {
+      const tg = e.target instanceof HTMLElement ? e.target : null;
+      if (!tg) return;
+      const pick = tg.getAttribute('data-sync-pick');
+      if (!pick) return;
+      if (pick === 'cancel'){ close(); return; }
+      close();
+      state.syncing = true;
+      renderStaleness();
+      vscode.postMessage({type:'syncHeadWithBase', head: head, base: base, strategy: pick});
+    });
+  }
+
   // Banner action delegation. The same handler covers "pull", "fetch",
-  // and "dismiss".
+  // "dismiss", and "sync-open".
   document.addEventListener('click', (ev) => {
     const t = ev.target instanceof HTMLElement ? ev.target : null;
     if (!t) return;
@@ -183,6 +265,9 @@ export const STALENESS = `
     else if (a === 'dismiss'){
       state.stalenessDismissed = true;
       renderStaleness();
+    } else if (a === 'sync-open'){
+      if (btn.getAttribute('aria-disabled') === 'true') return;
+      openSyncMenu(btn);
     }
   });
 

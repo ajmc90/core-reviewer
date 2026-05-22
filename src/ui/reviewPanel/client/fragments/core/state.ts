@@ -36,6 +36,9 @@ export const STATE = `
     // Pull-in-flight flag. Disables the Pull button while a pullBranches
     // request round-trips so the user can't fire it twice.
     pulling: false,
+    // Sync-in-flight flag (merge/rebase head with base). Mutually exclusive
+    // with pulling — only one git mutation runs at a time.
+    syncing: false,
     // Most recent staleness snapshot from the host, keyed by reqId so
     // late responses for an earlier (base, head) pair don't clobber the
     // current one. null = not yet requested for the current selection.

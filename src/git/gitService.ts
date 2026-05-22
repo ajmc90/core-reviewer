@@ -117,42 +117,168 @@ export class GitService {
    * merge commits (--ff-only): if the local branch diverged from upstream,
    * git exits non-zero and we surface the message so the user can decide.
    *
-   * Implementation note: we DO NOT call `git pull` because that would require
-   * checking out the branch first. Instead we use `fetch + merge-base + update-ref`
-   * via `git fetch <remote> <branch>:<branch>`, which fast-forwards the local
-   * ref to match the remote tip WITHOUT touching the working tree. Same end
-   * state as a ff-only pull, but safe to run while the user is on a different
-   * branch (or has uncommitted changes on the current one).
+   * Two strategies depending on whether `branch` is the currently checked-out
+   * HEAD:
+   *  - HEAD branch: `fetch <remote> <rb>` then `merge --ff-only <remote>/<rb>`.
+   *    `fetch <remote> <rb>:<lb>` is REFUSED by git when <lb> is checked out
+   *    ("refusing to fetch into branch ... checked out at ..."), which silently
+   *    broke this for the most common case (user pulling their current base).
+   *  - Other branches: `fetch <remote> <rb>:<lb>` updates the ref directly
+   *    without touching the working tree — safe and fast.
    *
-   * Returns the output so the caller can show "already up to date" / "X..Y" to
-   * the user.
+   * Both paths preserve the ff-only contract: divergence is rejected with a
+   * clear error.
    */
   async pullFfOnly(branch: string): Promise<string> {
-    // Resolve upstream first — without it there's nothing to pull. The error
-    // is informative (we expose the branch name) so the caller can show a
-    // skipped-because-no-upstream message instead of a raw git error.
-    let upstream: string;
+    // Resolve upstream. Prefer the configured upstream; fall back to
+    // origin/<branch> if it exists — covers locally-created branches that
+    // never had `--set-upstream` run but DO have a same-named remote ref.
+    let upstream: string | null = null;
     try {
       upstream = (await this.exec(['rev-parse', '--abbrev-ref', `${branch}@{upstream}`])).trim();
     } catch {
-      throw new Error(`${branch} has no upstream`);
+      try {
+        await this.exec(['rev-parse', '--verify', `refs/remotes/origin/${branch}`]);
+        upstream = `origin/${branch}`;
+      } catch {
+        throw new Error(`${branch} has no upstream`);
+      }
     }
     const slash = upstream.indexOf('/');
     if (slash <= 0) throw new Error(`${branch} upstream "${upstream}" is malformed`);
     const remote = upstream.slice(0, slash);
     const remoteBranch = upstream.slice(slash + 1);
-    // `fetch <remote> <remoteBranch>:<localBranch>` only succeeds when the
-    // update is a fast-forward; otherwise git rejects with "non-fast-forward"
-    // and our exec wrapper surfaces it. Exactly the behavior we want.
+
+    let currentHead: string | null = null;
     try {
+      currentHead = (await this.exec(['symbolic-ref', '--short', 'HEAD'])).trim();
+    } catch {
+      // Detached HEAD — neither branch is "checked out" by name, so the
+      // refspec strategy is safe for all branches.
+      currentHead = null;
+    }
+
+    try {
+      if (currentHead === branch) {
+        // Fetch then ff-merge into the working tree. `merge --ff-only` rejects
+        // divergence with exit code 128, caught below.
+        const fetchOut = await this.exec(['fetch', remote, remoteBranch], { maxBuffer: 4 * 1024 * 1024 });
+        const mergeOut = await this.exec(['merge', '--ff-only', `${remote}/${remoteBranch}`]);
+        return [fetchOut, mergeOut].filter(s => s.trim()).join('\n');
+      }
       return await this.exec(['fetch', remote, `${remoteBranch}:${branch}`], { maxBuffer: 4 * 1024 * 1024 });
     } catch (e: any) {
       const msg = String(e?.message ?? '');
-      if (/non-fast-forward|rejected/i.test(msg)) {
+      if (/non-fast-forward|rejected|not possible to fast-forward|diverging/i.test(msg)) {
         throw new Error(`${branch} has diverged from ${upstream} — manual merge/rebase needed`);
       }
       throw e;
     }
+  }
+
+  /**
+   * Integrate `base` into the currently checked-out branch via merge or
+   * rebase. Designed for the "head is behind base" case in the staleness
+   * banner: lets the user resolve drift without leaving the panel.
+   *
+   * Conservative by design — all destructive paths are guarded:
+   *  - HEAD must equal `headBranch` (the user's selected head). Avoids
+   *    accidentally integrating into the wrong branch.
+   *  - Working tree must be clean. We refuse rather than auto-stash; an
+   *    interrupted stash pop is worse than the upfront "stash first" nudge.
+   *  - On conflict, abort the merge/rebase so the tree returns to the
+   *    pre-call state. The user gets a clear message and can do it manually.
+   *
+   * Returns a structured result so the caller can render distinct UI for
+   * success / conflict / pre-check failure.
+   */
+  async syncIntoCurrent(
+    headBranch: string,
+    baseBranch: string,
+    strategy: 'merge' | 'rebase',
+  ): Promise<{ ok: true; message: string } | { ok: false; kind: 'precheck' | 'conflict' | 'error'; message: string }> {
+    // Pre-check 1: HEAD must be the head branch the user selected.
+    let currentHead: string;
+    try {
+      currentHead = (await this.exec(['symbolic-ref', '--short', 'HEAD'])).trim();
+    } catch {
+      return { ok: false, kind: 'precheck', message: 'HEAD is detached — check out the branch first' };
+    }
+    if (currentHead !== headBranch) {
+      return { ok: false, kind: 'precheck', message: `HEAD is on "${currentHead}" but the selected head is "${headBranch}" — check out "${headBranch}" first` };
+    }
+
+    // Pre-check 2: working tree must be clean. --porcelain returns an empty
+    // string for a clean tree; any line means modified/untracked/staged.
+    const dirty = (await this.exec(['status', '--porcelain'])).trim();
+    if (dirty) {
+      return { ok: false, kind: 'precheck', message: 'Working tree has uncommitted changes — stash or commit before syncing' };
+    }
+
+    // Pre-check 3: base must resolve to a real commit (covers typos and
+    // remote refs that vanished).
+    try {
+      await this.exec(['rev-parse', '--verify', `${baseBranch}^{commit}`]);
+    } catch {
+      return { ok: false, kind: 'precheck', message: `Base branch "${baseBranch}" does not resolve to a commit` };
+    }
+
+    try {
+      const out = strategy === 'merge'
+        ? await this.exec(['merge', '--no-edit', baseBranch])
+        : await this.exec(['rebase', baseBranch]);
+      return { ok: true, message: (out.trim() || `${strategy} complete`).slice(0, 400) };
+    } catch (e: any) {
+      const msg = String(e?.message ?? '');
+      // Detect conflict by filesystem state, not message text. git writes
+      // CONFLICT lines to stdout (which our exec wrapper discards on
+      // non-zero exit), and even when stderr has content, locale/version
+      // variance makes regex matching brittle. The presence of MERGE_HEAD
+      // (for merge) or rebase-merge/rebase-apply dirs (for rebase) is the
+      // ground truth — git creates them iff the operation is in progress.
+      const inProgress = await this.isOperationInProgress(strategy);
+      if (inProgress) {
+        try {
+          await this.exec([strategy, '--abort']);
+        } catch (abortErr: any) {
+          return {
+            ok: false,
+            kind: 'error',
+            message: `${strategy} produced conflicts AND --abort failed: ${String(abortErr?.message ?? abortErr).slice(0, 200)}. Tree may be in an intermediate state.`,
+          };
+        }
+        return {
+          ok: false,
+          kind: 'conflict',
+          message: `${strategy} produced conflicts — aborted. Resolve manually with: git ${strategy} ${baseBranch}`,
+        };
+      }
+      return { ok: false, kind: 'error', message: msg.slice(0, 400) };
+    }
+  }
+
+  /**
+   * True if a merge or rebase is currently in progress (the working tree
+   * has the corresponding marker dir/file inside .git). Used by
+   * syncIntoCurrent to detect conflicts without relying on stderr text.
+   */
+  private async isOperationInProgress(strategy: 'merge' | 'rebase'): Promise<boolean> {
+    let gitDir: string;
+    try {
+      gitDir = (await this.exec(['rev-parse', '--git-dir'])).trim();
+    } catch {
+      return false;
+    }
+    const path = require('path') as typeof import('path');
+    const fs = require('fs') as typeof import('fs');
+    const resolve = (rel: string) =>
+      path.isAbsolute(gitDir) ? path.join(gitDir, rel) : path.join(this.cwd, gitDir, rel);
+    if (strategy === 'merge') {
+      return fs.existsSync(resolve('MERGE_HEAD'));
+    }
+    // Rebase uses one of two dirs depending on backend (rebase-merge for the
+    // default `--merge` backend, rebase-apply for `--apply`).
+    return fs.existsSync(resolve('rebase-merge')) || fs.existsSync(resolve('rebase-apply'));
   }
 
   /**

@@ -74,6 +74,23 @@ export const MESSAGE_ROUTER = `
         const anyOk = (m.results || []).some(r => r.ok);
         if (anyOk) cb();
       }
+    } else if (m.type === 'syncStart'){
+      state.syncing = true;
+      renderStaleness();
+    } else if (m.type === 'syncDone'){
+      state.syncing = false;
+      const r = m.result || {};
+      const head = m.head || '';
+      if (r.ok){
+        appendLive('info', tMsg('stale.syncOk', {head: head, message: r.message || ''}));
+      } else if (r.kind === 'conflict'){
+        appendLive('warn', tMsg('stale.syncConflict', {head: head, message: r.message || ''}));
+      } else if (r.kind === 'precheck'){
+        appendLive('warn', tMsg('stale.syncPrecheck', {head: head, message: r.message || ''}));
+      } else {
+        appendLive('error', tMsg('stale.syncError', {head: head, message: r.message || ''}));
+      }
+      requestStaleness();
     } else if (m.type === 'estimate'){
       applyEstimate(m); renderRightPaneState();
     } else if (m.type === 'settings'){

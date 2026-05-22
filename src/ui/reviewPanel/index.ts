@@ -164,6 +164,8 @@ export class ReviewPanel {
       await this.fetchBranches(!!msg.prune);
     } else if (msg?.type === 'pullBranches' && Array.isArray(msg.branches)) {
       await this.pullBranches(msg.branches.map((b: unknown) => String(b)));
+    } else if (msg?.type === 'syncHeadWithBase' && msg.head && msg.base && (msg.strategy === 'merge' || msg.strategy === 'rebase')) {
+      await this.syncHeadWithBase(String(msg.head), String(msg.base), msg.strategy);
     } else if (msg?.type === 'requestStaleness' && msg.base && msg.head) {
       await this.computeStaleness(String(msg.base), String(msg.head), String(msg.reqId || ''));
     } else if (msg?.type === 'startReview' && msg.base && msg.head) {
@@ -254,6 +256,23 @@ export class ReviewPanel {
     // Refresh the branch snapshot so the picker's commit subject / date
     // for any updated ref reflects the new tip. Also re-runs the
     // staleness check on next selection (client kicks it off).
+    await this.refreshBranches();
+  }
+
+  /**
+   * Integrate `base` into `head` via merge or rebase, surfacing pre-check
+   * failures (wrong HEAD, dirty tree) and conflicts (auto-aborted) as
+   * distinct outcomes the client can render with different styling.
+   *
+   * Only runs when `head` is the currently checked-out branch — gitService
+   * enforces this, but stating it here clarifies the contract for readers.
+   */
+  private async syncHeadWithBase(head: string, base: string, strategy: 'merge' | 'rebase') {
+    const git = this.deps.getGit();
+    if (!git) return;
+    this.post({ type: 'syncStart', head, base, strategy });
+    const result = await git.syncIntoCurrent(head, base, strategy);
+    this.post({ type: 'syncDone', head, base, strategy, result });
     await this.refreshBranches();
   }
 
