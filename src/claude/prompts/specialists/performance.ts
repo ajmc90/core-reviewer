@@ -5,13 +5,14 @@ import { JSON_CONTRACT_FINDINGS_ONLY, antiDuplicationBlock, changeMapBlock } fro
 
 export function buildPerformancePrompt(args: {
   ctx: ProjectContext;
+  depth: ReasoningDepth;
   diff: string;
   changeMap: ChangeMapEntry[];
   priorFindings: FindingIndexEntry[];
   lang: Lang;
 }): string {
   return [
-    buildSystemPreamble(args.ctx, 'deep', args.lang),
+    buildSystemPreamble(args.ctx, args.depth, args.lang),
     '',
     '--- PHASE B — PERFORMANCE PASS ---',
     'Audit ONLY for performance concerns: hot-loop inefficiencies, N+1 queries, repeated work, unnecessary allocations, blocking I/O on hot paths, missing indexes, cache-busting patterns, accidental quadratic behaviour, large synchronous work in async contexts.',

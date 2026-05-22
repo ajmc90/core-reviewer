@@ -5,6 +5,7 @@ import { JSON_CONTRACT_FINDINGS_ONLY, antiDuplicationBlock, changeMapBlock } fro
 
 export function buildGapsPrompt(args: {
   ctx: ProjectContext;
+  depth: ReasoningDepth;
   diff: string;
   conventions: string;
   changedFiles: DiffFile[];
@@ -17,7 +18,7 @@ export function buildGapsPrompt(args: {
     .map((f) => `${f.status[0].toUpperCase()} ${f.path}`)
     .join('\n');
   return [
-    buildSystemPreamble(args.ctx, 'deep', args.lang),
+    buildSystemPreamble(args.ctx, args.depth, args.lang),
     '',
     '--- PHASE D — GAPS (what is MISSING) ---',
     'Audit ONLY for what is MISSING — things the author probably should have touched but did not. This is the "complete the picture" lens.',

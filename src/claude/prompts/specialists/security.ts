@@ -8,13 +8,14 @@ import { JSON_CONTRACT_FINDINGS_ONLY, antiDuplicationBlock, changeMapBlock } fro
 
 export function buildSecurityPrompt(args: {
   ctx: ProjectContext;
+  depth: ReasoningDepth;
   diff: string;
   changeMap: ChangeMapEntry[];
   priorFindings: FindingIndexEntry[];
   lang: Lang;
 }): string {
   return [
-    buildSystemPreamble(args.ctx, 'deep', args.lang),
+    buildSystemPreamble(args.ctx, args.depth, args.lang),
     '',
     '--- PHASE B — SECURITY PASS ---',
     'Audit ONLY for security concerns: injection (SQL, command, prompt), XSS, SSRF, path traversal, broken auth/authz, secret leakage, unsafe deserialization, weak crypto, missing input validation at trust boundaries, supply-chain risk in new dependencies, race conditions with security impact, insecure defaults.',

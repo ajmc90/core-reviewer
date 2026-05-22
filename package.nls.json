@@ -47,6 +47,7 @@
   "config.cliTimeoutMs": "How long to wait for each Claude CLI invocation before timing out (ms).",
   "config.developerDiagnostics": "Developer mode: emit a structured per-finding dump to the output channel at end of run, for A/B comparing review outputs across configuration changes. Off by default — purely a debugging aid.",
   "config.useSessionReuse": "Reuse the Claude CLI session between passes to share prompt-cache hits. Cuts review cost by ~60-70% by avoiding re-creating cache for the same diff context on every pass. Disable only if you suspect cross-pass interference.",
+  "config.sessionReuseScope": "Controls how widely sessions are shared. 'within-phase' (default) resets the session at each phase boundary (discovery → specialists → consolidation → completeness → critique). Passes within a phase still reuse cache, but the transcript can't grow unbounded across phases — typical reviews count 40-60% fewer effective tokens vs 'all'. 'all' keeps the legacy behavior (one transcript for the whole review). 'off' disables session reuse entirely.",
   "config.contextExcludeGlobs": "Glob patterns of files whose content is omitted from the prompt context (lockfiles, snapshots, generated locales). Files still appear in the changed-files list so you know they changed, but their hunks don't cost tokens. Different from ignoreGlobs, which removes files from the review entirely.",
   "color.critical": "Critical finding gutter color",
   "color.major": "Major finding gutter color",

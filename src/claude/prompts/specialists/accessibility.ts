@@ -5,6 +5,7 @@ import { JSON_CONTRACT_FINDINGS_ONLY, antiDuplicationBlock, changeMapBlock } fro
 
 export function buildAccessibilityPrompt(args: {
   ctx: ProjectContext;
+  depth: ReasoningDepth;
   diff: string;
   uiFiles: string[];
   changeMap: ChangeMapEntry[];
@@ -12,7 +13,7 @@ export function buildAccessibilityPrompt(args: {
   lang: Lang;
 }): string {
   return [
-    buildSystemPreamble(args.ctx, 'deep', args.lang),
+    buildSystemPreamble(args.ctx, args.depth, args.lang),
     '',
     '--- PHASE B — ACCESSIBILITY PASS ---',
     'Audit ONLY for accessibility (a11y) concerns. Focus on the UI files touched in the diff:',

@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { GitService } from '../../git/gitService';
 import { ReviewOrchestrator, ReviewPausedError } from '../orchestrator';
-import { createReviewSessions } from '../orchestrator/sessionManager';
+import { createReviewSessions, SessionReuseScope } from '../orchestrator/sessionManager';
 import { SampleStore } from '../estimator/sampleStore';
 import { COEFFICIENTS_SCHEMA_VERSION } from '../estimator/coefficients';
 import { ReviewPanel } from '../../ui/reviewPanel';
@@ -20,6 +20,13 @@ function buildOrchestrator(
 ): ReviewOrchestrator {
   const cfg = vscode.workspace.getConfiguration('claudeReviewer');
   const useSessionReuse = cfg.get<boolean>('useSessionReuse', true);
+  // sessionReuseScope is honored only when the master switch is on. We coerce
+  // an unknown value back to the default to avoid weird CLI behavior if a user
+  // typed something unexpected.
+  const rawScope = cfg.get<string>('sessionReuseScope', 'within-phase');
+  const sessionReuseScope: SessionReuseScope =
+    rawScope === 'all' || rawScope === 'within-phase' || rawScope === 'off' ? rawScope : 'within-phase';
+  const effectiveScope: SessionReuseScope = useSessionReuse ? sessionReuseScope : 'off';
   const sampleStore = new SampleStore(rt.ctx);
   return new ReviewOrchestrator({
     git: new GitService(root),
@@ -45,10 +52,12 @@ function buildOrchestrator(
     contextFiles: cfg.get<string[]>('contextFiles', []),
     maxDiffBytes: cfg.get<number>('maxDiffBytes', 1500000),
     developerDiagnostics: cfg.get<boolean>('developerDiagnostics', false),
-    // One pair of sessions per orchestrator instance (= per review). When the
-    // setting is off, we omit sessions entirely so the CLI wrappers fall back
-    // to spawning isolated processes (legacy behavior).
-    sessions: useSessionReuse ? createReviewSessions() : undefined,
+    // One sessions bundle per orchestrator instance (= per review). When the
+    // master switch is off OR scope='off', we still create a bundle with
+    // scope='off' so the CLI wrappers can route through the same getSessionForPass
+    // helper and resolve to undefined (= no --session-id flag). Keeping the
+    // bundle present makes the code paths uniform.
+    sessions: createReviewSessions(effectiveScope),
     events: rt.bus,
     resumeFrom: extra.resumeFrom ?? null,
     restrictToPasses: extra.restrictToPasses,

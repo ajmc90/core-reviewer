@@ -20,7 +20,11 @@ export function buildCompletenessPasses(deps: OrchestratorDeps, state: PartialRe
           () =>
             buildGapsPrompt({
               ctx: state.ctx,
-              diff: state.enrichedDiff,
+              depth: state.opts.depth,
+              // gaps has its own fileSummary block + conventions — the loaded
+              // file contents in enrichedDiff would mostly be noise for
+              // "what's missing" reasoning.
+              diff: state.rawDiff,
               conventions: state.conventions,
               changedFiles: state.changedFiles,
               changeMap: state.changeMap,
@@ -50,7 +54,9 @@ export function buildCompletenessPasses(deps: OrchestratorDeps, state: PartialRe
             buildPermutePrompt({
               ctx: state.ctx,
               depth: state.opts.depth,
-              diff: state.enrichedDiff,
+              // criticalFindings already anchor the discussion to specific
+              // file:line spans; full file context is wasted here.
+              diff: state.rawDiff,
               criticalFindings: critical,
               lang: state.opts.lang,
             }),

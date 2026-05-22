@@ -17,6 +17,25 @@ export function buildEnrichedDiff(loadedFiles: FileContextEntry[], rawDiff: stri
   return contextSection ? `${contextSection}\n\n--- UNIFIED DIFF (base...head) ---\n${rawDiff}` : rawDiff;
 }
 
+/**
+ * Build an enriched-diff variant that only includes file contents for the
+ * given subset of paths. Used by accessibility (UI files only) to avoid
+ * shipping ~60K tokens of unrelated file context the pass never reads.
+ *
+ * The rawDiff still goes through unchanged — only the EXTRA FILE CONTEXT
+ * section is filtered. Falls back to the rawDiff alone if no entries match.
+ */
+export function buildEnrichedDiffForFiles(
+  loadedFiles: FileContextEntry[],
+  rawDiff: string,
+  includePaths: string[],
+): string {
+  if (loadedFiles.length === 0 || includePaths.length === 0) return rawDiff;
+  const includeSet = new Set(includePaths);
+  const filtered = loadedFiles.filter((f) => includeSet.has(f.path));
+  return buildEnrichedDiff(filtered, rawDiff);
+}
+
 export async function bootstrapState(
   deps: OrchestratorDeps,
   opts: ReviewOptions,

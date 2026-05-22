@@ -5,13 +5,14 @@ import { JSON_CONTRACT_FINDINGS_ONLY, antiDuplicationBlock, changeMapBlock } fro
 
 export function buildTestsPrompt(args: {
   ctx: ProjectContext;
+  depth: ReasoningDepth;
   diff: string;
   changeMap: ChangeMapEntry[];
   priorFindings: FindingIndexEntry[];
   lang: Lang;
 }): string {
   return [
-    buildSystemPreamble(args.ctx, 'deep', args.lang),
+    buildSystemPreamble(args.ctx, args.depth, args.lang),
     '',
     '--- PHASE B — TESTS PASS ---',
     'Audit ONLY for test coverage and quality: missing tests for new logic, tests that assert on implementation details, tests that would still pass if the code under test were deleted, flaky patterns (sleeps, real time, real network), missing edge cases, fixtures that hide bugs.',

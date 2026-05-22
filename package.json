@@ -397,6 +397,12 @@
           "default": true,
           "description": "%config.useSessionReuse%"
         },
+        "claudeReviewer.sessionReuseScope": {
+          "type": "string",
+          "enum": ["all", "within-phase", "off"],
+          "default": "within-phase",
+          "description": "%config.sessionReuseScope%"
+        },
         "claudeReviewer.contextExcludeGlobs": {
           "type": "array",
           "items": { "type": "string" },
