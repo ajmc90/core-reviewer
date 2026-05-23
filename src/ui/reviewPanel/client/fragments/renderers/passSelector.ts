@@ -51,6 +51,11 @@ export const PASS_SELECTOR = `
     btn.setAttribute('aria-expanded', open ? 'true' : 'false');
     const label = btn.querySelector('.advanced-toggle__label');
     if (label) label.textContent = tMsg(open ? 'panel.advancedHide' : 'panel.advancedShow');
+    // The run-card is position: sticky by default so it survives long
+    // timeline scrolls. When Advanced is open it overlaps the controls
+    // unless we drop sticky for the duration — toggling this class on
+    // <body> lets the CSS do that without touching the sticky default.
+    document.body.classList.toggle('advanced-open', open);
   }
 
   function renderPasses(){

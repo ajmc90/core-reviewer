@@ -30,6 +30,34 @@ export interface CliRunOptions {
    * true only on calls AFTER a successful first call that created the session.
    */
   resume?: boolean;
+  /**
+   * optional JSON Schema for structured outputs. When set, the CLI is
+   * invoked with `--json-schema <serialized>` and the resulting
+   * `structured_output` field on the result event is captured into
+   * CliResult.structuredOutput. The text response is also still populated so
+   * callers can fall back to the parser when structured_output is absent
+   * (older CLI versions, validation retry exhausted, etc.).
+   *
+   * Compatible with --output-format stream-json — stream events still fire
+   * for live progress; the validated object is delivered alongside.
+   */
+  jsonSchema?: object;
+  /**
+   * text appended to the CLI's default system prompt via
+   * --append-system-prompt. Designed to carry the wording-stable portion
+   * of the review preamble (role + style rules) so the CLI hashes it
+   * once and reuses cache across every call within the review. Variable
+   * context (project ctx, depth, lang) belongs in the user prompt.
+   */
+  appendSystemPrompt?: string;
+  /**
+   * when true, pass --exclude-dynamic-system-prompt-sections so the
+   * CLI moves working-directory / environment / memory-paths sections out
+   * of the system prompt and into the first user message. Improves cache
+   * reuse across different working directories. Ignored when the CLI is
+   * too old to support the flag.
+   */
+  excludeDynamicSystemPromptSections?: boolean;
 }
 
 /**
@@ -91,6 +119,15 @@ export interface CliResult {
   modelUsage: Record<string, CliModelUsage>;
   toolsInvoked: CliToolInvocation[];
   apiRetries: number;
+  /**
+   * validated JSON object emitted in the result event when
+   * --json-schema was passed AND validation succeeded. Callers should
+   * prefer this over JSON.parse(text) — it's already validated against
+   * the schema and skips extractJson's fragile fenced-block recovery.
+   * Undefined when no schema was requested, the CLI is too old to
+   * support it, or validation hit its retry limit.
+   */
+  structuredOutput?: unknown;
 }
 
 /**
@@ -144,6 +181,26 @@ export class ClaudeCliClient {
           args.push('--session-id', opts.sessionId);
         }
       }
+      // structured output validated against a JSON Schema. The CLI's
+      // own validator retries the model when output doesn't match the
+      // schema, so by the time we get the result event the object is
+      // already conformant (or the CLI emits an error subtype that we
+      // capture via diagnostics). Compatible with stream-json mode.
+      if (opts.jsonSchema) {
+        args.push('--json-schema', JSON.stringify(opts.jsonSchema));
+      }
+      // cache-friendly system-prompt management. The stable role +
+      // style-of-feedback rules are appended to the CLI's default system
+      // prompt so they hash once and cache across every pass. The
+      // exclude-dynamic flag moves working-dir/env/memory-paths out of
+      // the system prompt so two users on different machines reviewing
+      // the same change get the same cache key.
+      if (opts.appendSystemPrompt) {
+        args.push('--append-system-prompt', opts.appendSystemPrompt);
+      }
+      if (opts.excludeDynamicSystemPromptSections) {
+        args.push('--exclude-dynamic-system-prompt-sections');
+      }
 
       const proc = spawn(this.cliPath, args, {
         cwd: opts.cwd,
@@ -184,6 +241,9 @@ export class ClaudeCliClient {
       let modelUsage: Record<string, CliModelUsage> = {};
       const toolsInvoked: CliToolInvocation[] = [];
       let apiRetries = 0;
+      // validated object from result.structured_output. Only set when
+      // opts.jsonSchema was passed AND the CLI succeeded validation.
+      let structuredOutput: unknown | undefined;
 
       const timeout = setTimeout(() => {
         killed = true;
@@ -243,6 +303,8 @@ export class ClaudeCliClient {
             recordModelUsage: (m) => { modelUsage = m; },
             recordTool: (t) => { toolsInvoked.push(t); },
             recordRetry: () => { apiRetries += 1; },
+            // capture validated object when the CLI emits one.
+            setStructuredOutput: (o) => { structuredOutput = o; },
           });
         }
       });
@@ -298,6 +360,7 @@ export class ClaudeCliClient {
           modelUsage,
           toolsInvoked,
           apiRetries,
+          structuredOutput,
         });
       });
 
@@ -323,6 +386,8 @@ interface TextSinks {
   recordModelUsage: (m: Record<string, CliModelUsage>) => void;  // result.modelUsage
   recordTool:    (t: CliToolInvocation) => void;  // content_block_start tool_use
   recordRetry:   () => void;  // system api_retry event
+  /** result.structured_output — validated object when --json-schema is set. */
+  setStructuredOutput: (o: unknown) => void;
 }
 
 /**
@@ -551,6 +616,13 @@ function handleStreamEvent(evt: any, opts: CliRunOptions, sinks: TextSinks): voi
       const msg = detail ? `result ${evt.subtype}: ${truncate(String(detail), 400)}` : `result ${evt.subtype}`;
       sinks.addDiagnostic(msg);
       out?.(`✗ ${msg}`);
+    }
+    // validated structured output. The field name is documented as
+    // structured_output (snake_case). Older CLI versions never set it, so
+    // absence is meaningful — callers should fall back to parsing text.
+    if (evt.structured_output !== undefined && evt.structured_output !== null) {
+      sinks.setStructuredOutput(evt.structured_output);
+      out?.('◇ structured_output validated against schema');
     }
   }
 }

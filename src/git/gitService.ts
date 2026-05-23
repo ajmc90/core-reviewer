@@ -510,6 +510,45 @@ export function stripExcludedFilesFromDiff(rawDiff: string, excludedPaths: Set<s
   return out.join('\n');
 }
 
+/**
+ * keep only the per-file sections of a unified diff whose filename
+ * is in `includePaths`. Files outside the scope are replaced by a one-line
+ * marker so the model knows the file changed but isn't in scope for this
+ * specialist's lens. Mirrors stripExcludedFilesFromDiff's per-file
+ * partitioning logic.
+ *
+ * When includePaths is empty (no scope matched), returns the original
+ * diff unchanged — better to give the specialist everything than nothing.
+ */
+export function stripDiffToFiles(rawDiff: string, includePaths: Set<string>): string {
+  if (!rawDiff) return rawDiff;
+  if (includePaths.size === 0) return rawDiff;
+  const lines = rawDiff.split('\n');
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const m = line.match(/^diff --git a\/(.+?) b\/(.+)$/);
+    if (!m) {
+      out.push(line);
+      i++;
+      continue;
+    }
+    const filePath = m[2];
+    let j = i + 1;
+    while (j < lines.length && !lines[j].startsWith('diff --git ')) j++;
+    if (includePaths.has(filePath)) {
+      for (let k = i; k < j; k++) out.push(lines[k]);
+    } else {
+      out.push(`diff --git a/${filePath} b/${filePath}`);
+      out.push(`(file outside this pass's scope; another specialist owns this domain)`);
+      out.push('');
+    }
+    i = j;
+  }
+  return out.join('\n');
+}
+
 function globMatch(pattern: string, str: string): boolean {
   const re = new RegExp(
     '^' +

@@ -5,6 +5,135 @@ All notable changes to **Claude Branch Reviewer** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] — 2026-05-23
+
+Major pipeline overhaul focused on three goals: catch more findings,
+reduce token cost, and stop silent finding loss. Every default is the
+result of comparative dogfooding runs against a multi-layer branch
+(API, frontend, database, authentication, environment configuration).
+
+### Added
+
+- **Finding Ledger with `extendsFinding` contract.** Specialists now
+  share a structured ledger of prior findings (each tagged with a
+  short id like `f3`) and can declare new ones as extensions of, or
+  contradictions to, what an earlier pass already surfaced. The UI
+  renders the relationship as a colored badge (`Extends` /
+  `Contradicts` / `Tightens`). Replaces the brittle "Related:" title
+  prefix entirely.
+- **Conditional Gaps checklist.** When a specialist owns a domain
+  (Security, Accessibility, Tests, Performance), the Gaps pass drops
+  the related checklist questions so it stops asking what another
+  pass already answered.
+- **Per-specialist scoped diffs.** Security, Performance, and Tests
+  each receive a diff narrowed to the files their lens covers. Other
+  files appear as one-line markers so the specialist still sees the
+  shape of the change without paying tokens to scan them.
+- **Ledger render scopes itself on large reviews.** When the
+  anti-duplication block has more than 30 entries and the specialist
+  is using a scoped diff, the ledger is filtered to the specialist's
+  files with a footer pointing at the critique pass for cross-file
+  reconciliation. Keeps prompts bounded on big multi-file branches.
+- **Parallel specialist execution.** Security, Performance,
+  Accessibility, and Tests run concurrently with bounded
+  parallelism. Each task gets its own session so concurrent CLI
+  resumes don't race; the prompt cache still shares via the stable
+  system prompt. Consolidation runs once at the end of the batch.
+- **Critique can embed summary + gaps + alternatives** in its single
+  call. When enabled (default on deep/obsessive depth), the dedicated
+  Summary, Gaps, and Alternatives passes are skipped — the same work
+  happens inside Critique, with the model still able to populate
+  `alternativesConsidered` and surface gap findings. Falls back to
+  the standalone passes if Critique omits any of them.
+- **Critique focused diff.** Critique no longer receives the full
+  enriched diff; instead it gets hunks ±20 lines around finding
+  locations and a pruned JSON of prior findings (no
+  `questionsRaised`, `alternativesConsidered`, `suggestedFix`).
+  Auto-bypasses on small diffs.
+- **Optional CLI `--json-schema` integration.** Every pass can hand
+  the CLI a JSON Schema for server-side validation; output reaches
+  the parser already conformant. Falls back to text parsing when the
+  CLI doesn't support the flag — no functional regression.
+- **Optional cache-friendly system prompt.** Moves the stable
+  reviewer role and style rules into the CLI's system prompt via
+  `--append-system-prompt` and strips working-directory specifics
+  via `--exclude-dynamic-system-prompt-sections`. Improves prompt-
+  cache reuse across passes and across reviews on the same project.
+- **Optional Explore sub-agent delegation.** The structural pass can
+  delegate file discovery to the CLI's built-in Explore sub-agent
+  (Haiku, read-only, isolated context) via the Task tool. Same output
+  shape at a lower cost when the CLI version supports it.
+- **Optimization preset (`claudeReviewer.optimizations`).** A single
+  setting — `recommended` / `conservative` / `custom` — controls the
+  pipeline bundle. Power users can still tune individual flags by
+  switching to `custom`.
+- **Advanced settings panel redesign.** New section header,
+  four grouped controls (Review depth · Pipeline optimizations ·
+  Cache and session sharing · Debugging) with segmented controls and
+  inline tooltips. Pipeline preset and session sharing are surfaced
+  as multi-option segmented controls instead of opaque booleans.
+- **Derived health metrics.** Every review now reports cache hit
+  rate, schema validation rate, finding-extension rate, critique
+  drop rate, and parallel speedup. Surfaced as a single human-readable
+  line in the live log and persisted on the result for cached
+  reviews.
+- **`findingExtends` and `critiqueAlert` events** so the panel can
+  draw the relationship between findings live and surface a warning
+  when critique drops more than 60% of prior findings.
+
+### Changed
+
+- **Anti-duplication is now structural.** The dedupe step respects
+  `extendsFinding` and never auto-merges findings the model explicitly
+  declared as distinct angles. The previous proximity-based fallback
+  is kept only for snapshots produced before this version.
+- **Specialist contract makes the lens a duty, not an option.**
+  Returning empty findings is reserved for genuinely covered ground;
+  the default for cross-specialist overlap is to extend the prior
+  finding with the new lens's angle (security adds exploitability,
+  performance adds cost, tests adds coverage, accessibility adds WCAG
+  detail).
+- **Critique parser hardens unknown action strings.** Case mismatches
+  or typos previously degraded to `drop`, silently losing findings;
+  they now degrade to `keep`. Drop rates above 60% emit a warning to
+  the live log and a sticky alert event so the user can audit the
+  Revised tab.
+- **Session reuse is configured exclusively via
+  `sessionReuseScope`.** The boolean `useSessionReuse` toggle was
+  removed; choosing `off` from the scope picker is the equivalent.
+- **Setting descriptions rewritten** without internal terminology so
+  the schema is self-explanatory for new users.
+
+### Fixed
+
+- **Critique no longer wipes findings on case-mismatched action
+  strings.** The historical default of `drop` silently lost valid
+  findings when the model emitted `REVISE` (uppercase) or any
+  variant outside the strict whitelist. Default is now `keep`.
+
+### Internals
+
+- New module `src/core/orchestrator/ledger.ts` (FindingLedger).
+- New module `src/core/orchestrator/scopes.ts` (per-specialist scope
+  resolvers).
+- New module `src/core/orchestrator/parallelRunner.ts` (bounded
+  concurrency runner).
+- New module `src/core/orchestrator/optimizationPresets.ts` (preset
+  table consumed by the controller).
+- New module `src/claude/schemas.ts` (JSON Schema definitions per
+  pass).
+- New module `src/claude/prompts/specialists/gaps-checklist.ts`
+  (conditional checklist).
+- `CliRunOptions` gains `jsonSchema`, `appendSystemPrompt`,
+  `excludeDynamicSystemPromptSections`.
+- `CliResult` gains `structuredOutput`.
+- `OrchestratorDeps` gains the new pipeline flag fields, all
+  optional.
+- `PartialReviewState` gains optional `ledgerSnapshot` and
+  `embeddedSummary` fields.
+- `ReviewMetricsForResult` gains the five derived health metrics
+  (all optional, so older cached reviews keep loading).
+
 ## [0.5.1] — 2026-05-22
 
 ### Added

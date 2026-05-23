@@ -2,7 +2,7 @@
   "name": "claude-branch-reviewer",
   "displayName": "Claude Branch Reviewer — AI Code Review",
   "description": "%description%",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "publisher": "ajmc90",
   "icon": "media/icon.png",
   "engines": {
@@ -146,6 +146,11 @@
       {
         "command": "claudeReviewer.dumpSamples",
         "title": "%cmd.dumpSamples%",
+        "category": "%category.claudeReview%"
+      },
+      {
+        "command": "claudeReviewer.resetCalibration",
+        "title": "%cmd.resetCalibration%",
         "category": "%category.claudeReview%"
       },
       {
@@ -392,11 +397,6 @@
           "default": false,
           "description": "%config.developerDiagnostics%"
         },
-        "claudeReviewer.useSessionReuse": {
-          "type": "boolean",
-          "default": true,
-          "description": "%config.useSessionReuse%"
-        },
         "claudeReviewer.sessionReuseScope": {
           "type": "string",
           "enum": ["all", "within-phase", "off"],
@@ -418,6 +418,79 @@
             "**/*.snap"
           ],
           "description": "%config.contextExcludeGlobs%"
+        },
+        "claudeReviewer.optimizations": {
+          "type": "string",
+          "enum": ["recommended", "conservative", "custom"],
+          "enumDescriptions": [
+            "Full pipeline: anti-duplication ledger, focused critique, parallel specialists, embedded summary/gaps/alternatives. Best for everyday use.",
+            "Anti-duplication and focused critique only. Specialists run serially for slower but more predictable runs.",
+            "Manual control via claudeReviewer.useFindingLedger, .critiqueFocusedDiff, etc. Reads each flag individually."
+          ],
+          "default": "recommended",
+          "description": "%config.optimizations%"
+        },
+        "claudeReviewer.useFindingLedger": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.useFindingLedger%"
+        },
+        "claudeReviewer.critiqueFocusedDiff": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.critiqueFocusedDiff%"
+        },
+        "claudeReviewer.gapsConditionalChecklist": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.gapsConditionalChecklist%"
+        },
+        "claudeReviewer.useJsonSchema": {
+          "type": "boolean",
+          "default": false,
+          "description": "%config.useJsonSchema%"
+        },
+        "claudeReviewer.cacheFriendlySystemPrompt": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.cacheFriendlySystemPrompt%"
+        },
+        "claudeReviewer.strippedDiffByScope": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.strippedDiffByScope%"
+        },
+        "claudeReviewer.parallelSpecialists": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.parallelSpecialists%"
+        },
+        "claudeReviewer.parallelSpecialistsConcurrency": {
+          "type": "number",
+          "default": 4,
+          "minimum": 1,
+          "maximum": 8,
+          "description": "%config.parallelSpecialistsConcurrency%"
+        },
+        "claudeReviewer.embedSummaryInCritique": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.embedSummaryInCritique%"
+        },
+        "claudeReviewer.embedGapsInCritique": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.embedGapsInCritique%"
+        },
+        "claudeReviewer.embedAlternativesInCritique": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.embedAlternativesInCritique%"
+        },
+        "claudeReviewer.useExploreSubagent": {
+          "type": "boolean",
+          "default": false,
+          "description": "%config.useExploreSubagent%"
         }
       }
     },

@@ -119,6 +119,23 @@ export interface Finding {
    * id. UI renders a "Related" badge that jumps to the original.
    */
   relatedTo?: string;
+  /**
+   * Short id ("f3", "f12") referring to a prior finding in the review's
+   * ledger. Set when the model explicitly declares this finding extends,
+   * contradicts, or tightens a prior one. Preferred over the historical
+   * "Related: " title prefix because it survives translation and isn't
+   * inferred from proximity. Resolves to relatedTo (a real finding id) once
+   * the orchestrator maps it through the ledger.
+   */
+  extendsFinding?: string;
+  /**
+   * Nature of the extension relationship. Only meaningful when
+   * extendsFinding is set. UI surfaces this via the badge color/label.
+   *  extends     — adds a new angle without contradicting the original.
+   *  contradicts — the reviewer thinks the original finding is wrong.
+   *  tightens    — same issue but with stronger evidence or higher severity.
+   */
+  relationship?: 'extends' | 'contradicts' | 'tightens';
   dismissed?: boolean;
   /**
    * When the finding matches a user-recorded dismiss rule, severity is
@@ -223,6 +240,17 @@ export interface ReviewMetricsForResult {
   totalOutputTokens: number;
   perPassTokens: Record<string, number>;
   totalDurationMs: number;
+  /**
+   * derived health metrics carried on the result so cached/historical
+   * reviews surface the same insights they had at run time. All optional —
+   * older results pre-date these fields. See ReviewMetricsSummary for
+   * definitions.
+   */
+  cacheHitRate?: number;
+  schemaSuccessRate?: number;
+  extendsRate?: number;
+  critiqueDropRate?: number;
+  parallelSpeedup?: number;
 }
 
 /**
@@ -302,6 +330,10 @@ export interface ChangeMapEntry {
  * Compact, prompt-friendly representation of findings already produced by
  * earlier passes. Specialists receive this to avoid re-reporting the same
  * issue from a different angle.
+ *
+ * @deprecated Prefer FindingLedger (src/core/orchestrator/ledger.ts) which
+ * carries stable short ids the model can reference via extendsFinding. This
+ * interface is kept for snapshot compatibility on resume from older runs.
  */
 export interface FindingIndexEntry {
   file: string;
@@ -311,6 +343,24 @@ export interface FindingIndexEntry {
   category: Category;
   title: string;
   pass: Finding['pass'];
+}
+
+/**
+ * Single entry of the FindingLedger: a stable short id ("f3") that the LLM
+ * can reference in `extendsFinding`, plus the prompt-friendly subset of the
+ * finding it represents. Title is truncated for prompt economy.
+ */
+export interface FindingLedgerEntry {
+  shortId: string;
+  realId: string;
+  file: string;
+  startLine: number;
+  endLine: number;
+  severity: Severity;
+  category: Category;
+  title: string;
+  pass: Finding['pass'];
+  confidence: 'high' | 'medium' | 'low';
 }
 
 /**
@@ -366,6 +416,13 @@ export interface PartialReviewState {
   opts: ReviewOptions;
   ctx: ProjectContext;
   conventions: string;
+  /**
+   * Snapshot of the FindingLedger entries (shortId ↔ realId mapping plus
+   * prompt-friendly metadata). Persisted so resume can rebuild the same
+   * short ids the model already saw in earlier passes. Optional for
+   * backward compatibility with pre-snapshots.
+   */
+  ledgerSnapshot?: FindingLedgerEntry[];
   changedFiles: DiffFile[];
   /** The original git diff text (possibly truncated by maxDiffBytes). */
   rawDiff: string;
@@ -405,4 +462,12 @@ export interface PartialReviewState {
   plannedPasses?: string[];
   /** Human-readable reason the review stopped (last error, or 'cancelled'). */
   pausedReason?: string;
+  /**
+   * optional summary embedded in critique's response. When
+   * present, the orchestrator skips the dedicated summary pass and uses
+   * this instead (filling in branch metadata client-side). Not persisted
+   * across resume — if the user resumes after critique, the summary pass
+   * runs as usual.
+   */
+  embeddedSummary?: ReviewSummary;
 }

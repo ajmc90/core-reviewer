@@ -470,9 +470,27 @@ export const FINDINGS = `
     const locLabel = esc(f.file)+':'+f.range.startLine+(f.range.endLine!==f.range.startLine?'-'+f.range.endLine:'');
     // If the finding is "Related:" to a prior one, render a badge that jumps
     // to it. relatedTo is set by the parser when it links a Related: title to
-    // an existing finding's id.
+    // an existing finding's id, or () when extendsFinding resolves through
+    // the ledger to a real id. When extendsFinding is set, we surface the
+    // relationship kind (extends / contradicts / tightens) on the badge so
+    // the user can tell apart "agrees but adds an angle" from "disagrees".
+    const relBadgeLabel = (() => {
+      if (!f.relatedTo) return '';
+      if (!f.relationship) return tMsg('related.badge');
+      // The localized labels are added in messages/en/es; fallback to the
+      // English form if i18n hasn't been wired yet for the locale.
+      const key = 'related.relationship.' + f.relationship;
+      const localized = tMsg(key);
+      return localized && localized !== key ? localized : f.relationship;
+    })();
+    const relBadgeTooltip = (() => {
+      if (!f.relationship) return tMsg('related.tooltip');
+      const key = 'related.relationship.' + f.relationship + '.tooltip';
+      const localized = tMsg(key);
+      return localized && localized !== key ? localized : tMsg('related.tooltip');
+    })();
     const relatedBadge = f.relatedTo
-      ? '<a class="related-badge" href="#" data-related="'+escAttr(f.relatedTo)+'" title="'+escAttr(tMsg('related.tooltip'))+'" aria-label="'+escAttr(tMsg('related.jumpTitle'))+'">'+esc(tMsg('related.badge'))+'</a>'
+      ? '<a class="related-badge" data-relationship="'+escAttr(f.relationship||'extends')+'" href="#" data-related="'+escAttr(f.relatedTo)+'" title="'+escAttr(relBadgeTooltip)+'" aria-label="'+escAttr(tMsg('related.jumpTitle'))+'">'+esc(relBadgeLabel)+'</a>'
       : '';
     // Silenced findings get a badge that tells the user this is something
     // they previously dismissed — it came back, but Claude is honoring the

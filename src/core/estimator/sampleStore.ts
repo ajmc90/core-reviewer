@@ -93,10 +93,55 @@ export class SampleStore {
     };
   }
 
-  /** Test/debug aid: wipe samples in both scopes. */
-  async reset(): Promise<void> {
-    await this.ctx.workspaceState.update(STORAGE_KEY, undefined);
-    await this.ctx.globalState.update(STORAGE_KEY, undefined);
+  /**
+   * Wipe samples. Scope decides which memento(s) to clear:
+   *   - 'workspace': remove all samples for this repo. Because every sample is
+   *                  also mirrored to globalState (so other repos can use it
+   *                  as a fallback), we must additionally purge from global
+   *                  the samples whose `at` timestamp matches one in the
+   *                  workspace pool — otherwise calibration silently revives
+   *                  from the global clone of this repo's own samples.
+   *   - 'global':    drop the global fallback pool entirely. Workspace
+   *                  samples for this repo stay intact.
+   *   - 'both':      everything.
+   *
+   * Returns the counts that were wiped from each scope so callers can
+   * confirm to the user exactly what was removed.
+   */
+  async reset(scope: 'workspace' | 'global' | 'both' = 'both'): Promise<{ workspace: number; global: number }> {
+    const wiped = { workspace: 0, global: 0 };
+    if (scope === 'workspace' || scope === 'both') {
+      const wsBefore = this.read(this.ctx.workspaceState);
+      wiped.workspace = wsBefore.samples.length;
+      // Build the set of timestamps that belong to this workspace so we can
+      // strip them from the cross-repo global pool too. Using `at` as the
+      // identity key is safe enough — it's a high-resolution ms timestamp
+      // captured at write time, and we never write two samples in the same
+      // millisecond from a single workspace (reviews are minutes apart).
+      const myStamps = new Set(wsBefore.samples.map((s) => s.at));
+      await this.ctx.workspaceState.update(STORAGE_KEY, undefined);
+      if (myStamps.size > 0) {
+        const glBefore = this.read(this.ctx.globalState);
+        const survivors = glBefore.samples.filter((s) => !myStamps.has(s.at));
+        const purged = glBefore.samples.length - survivors.length;
+        if (purged > 0) {
+          // Write back the survivors (other repos' samples) — keep the
+          // global fallback alive for the next workspace that needs it.
+          await this.ctx.globalState.update(STORAGE_KEY, { samples: survivors });
+          // The user asked to wipe THIS workspace; the purged-from-global
+          // entries are clones of those workspace samples, so we surface
+          // them under the workspace count rather than the global one
+          // (otherwise the toast would lie about cross-repo data being
+          // touched). They're not counted twice.
+        }
+      }
+    }
+    if (scope === 'global' || scope === 'both') {
+      const glBefore = this.read(this.ctx.globalState);
+      wiped.global = glBefore.samples.length;
+      await this.ctx.globalState.update(STORAGE_KEY, undefined);
+    }
+    return wiped;
   }
 
   private read(memento: vscode.Memento): StoredProfile {

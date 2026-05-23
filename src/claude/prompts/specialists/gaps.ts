@@ -1,7 +1,17 @@
 import { ChangeMapEntry, DiffFile, FindingIndexEntry, ProjectContext, ReasoningDepth } from '../../../types';
 import { Lang } from '../../../i18n';
+import { FindingLedger } from '../../../core/orchestrator/ledger';
 import { buildSystemPreamble } from '../system';
 import { JSON_CONTRACT_FINDINGS_ONLY, antiDuplicationBlock, changeMapBlock } from '../shared';
+import { buildGapsChecklist, describeExcludedDomains, GapsChecklistOpts } from './gaps-checklist';
+
+/** Default checklist (every item active) — used when callers don't pass enabledSpecialists. */
+const DEFAULT_CHECKLIST_OPTS: GapsChecklistOpts = {
+  excludeSecurity: false,
+  excludeAccessibility: false,
+  excludeTests: false,
+  excludePerformance: false,
+};
 
 export function buildGapsPrompt(args: {
   ctx: ProjectContext;
@@ -10,13 +20,25 @@ export function buildGapsPrompt(args: {
   conventions: string;
   changedFiles: DiffFile[];
   changeMap: ChangeMapEntry[];
-  priorFindings: FindingIndexEntry[];
+  /** Ledger () or legacy FindingIndexEntry[] — see buildSecurityPrompt. */
+  priorFindings: FindingIndexEntry[] | FindingLedger;
+  /**
+   * when provided, the checklist drops items whose domain is covered
+   * by an active specialist (e.g. with security on, "Auth/permissions
+   * enforced?" disappears). Reduces duplicate findings from gaps vs the
+   * specialist that owns the domain. Omit (or pass DEFAULT_CHECKLIST_OPTS)
+   * for the full original checklist.
+   */
+  enabledSpecialists?: GapsChecklistOpts;
   lang: Lang;
 }): string {
   const fileSummary = args.changedFiles
     .slice(0, 60)
     .map((f) => `${f.status[0].toUpperCase()} ${f.path}`)
     .join('\n');
+  const checklistOpts = args.enabledSpecialists ?? DEFAULT_CHECKLIST_OPTS;
+  const checklist = buildGapsChecklist(checklistOpts);
+  const exclusionNote = describeExcludedDomains(checklistOpts);
   return [
     buildSystemPreamble(args.ctx, args.depth, args.lang),
     '',
@@ -25,17 +47,9 @@ export function buildGapsPrompt(args: {
     '',
     'You will see prior findings below. Your job is to find what is missing BEYOND those — do not re-report a missing test/doc/migration that another pass already flagged. Anything you emit here should be net-new.',
     '',
+    ...(exclusionNote ? [exclusionNote, ''] : []),
     'For every meaningful change, ask:',
-    '- Did they add a new endpoint / API method? Then: client/SDK regenerated? OpenAPI spec updated? Postman / fixtures? Auth/permissions enforced? Rate limit applied?',
-    '- Did they add a new database column / migration? Then: backfill plan? rollback migration? ORM models updated? read paths updated? indexes considered?',
-    '- Did they add a new UI component? Then: storybook story? unit/snapshot test? a11y check? translations? loading / error / empty states?',
-    '- Did they add a new env var or config flag? Then: documented in README? .env.example? deployment manifests / CI secrets? feature-flag rollout plan?',
-    '- Did they add a new dependency? Then: license compatible? bundle-size impact? maintained? CVEs? lock file committed?',
-    '- Did they change error handling? Then: logging / telemetry / metrics for the new path? user-facing message? retry/backoff?',
-    '- Did they rename / move something? Then: callers updated everywhere (grep!)? docs updated? changelog?',
-    '- Did they add async work or a worker? Then: timeout? cancellation? idempotency? observability (trace span, metric)?',
-    '- Did they delete code? Then: dead-code search? feature-flag cleanup? telemetry events that referenced it?',
-    '- Did they touch auth flow? Then: logout/expiry path also updated? audit log?',
+    checklist,
     '',
     'Lean on project context: if the project clearly has tests but the diff has no tests, that is a gap. If CLAUDE.md mentions a pattern that this change ignores, that is a gap.',
     '',

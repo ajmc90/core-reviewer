@@ -1,5 +1,6 @@
 import { ChangeMapEntry, DiffFile, FindingIndexEntry, ProjectContext, ReasoningDepth } from '../../../types';
 import { Lang } from '../../../i18n';
+import { FindingLedger } from '../../../core/orchestrator/ledger';
 import { buildSystemPreamble } from '../system';
 import { JSON_CONTRACT_FINDINGS_ONLY, antiDuplicationBlock, changeMapBlock } from '../shared';
 
@@ -9,7 +10,8 @@ export function buildAccessibilityPrompt(args: {
   diff: string;
   uiFiles: string[];
   changeMap: ChangeMapEntry[];
-  priorFindings: FindingIndexEntry[];
+  /** Ledger () or legacy FindingIndexEntry[] — see buildSecurityPrompt. */
+  priorFindings: FindingIndexEntry[] | FindingLedger;
   lang: Lang;
 }): string {
   return [
@@ -38,7 +40,8 @@ export function buildAccessibilityPrompt(args: {
     '- minor: WCAG AAA / nice-to-have (no skip link, animation without reduce-motion)',
     '- praise: when something is done unusually well (e.g. proper focus trap)',
     '',
-    'If the diff has no UI/CSS/markup changes, return findings: [].',
+    'ACCESSIBILITY IS YOUR LENS — NOT A SKIPPABLE PASS.',
+    'An earlier pass that flagged "Submit button replaced with <div onClick>" as a bug is also your finding from the a11y angle: keyboard inoperability, missing role, missing focus management. Use extendsFinding to link your WCAG-grounded angle to the prior bug. Returning findings: [] only makes sense when the diff has zero UI/CSS/markup changes AND the ledger has no UI-touching findings worth a WCAG-grounded annotation.',
     '',
     changeMapBlock(args.changeMap),
     antiDuplicationBlock(args.priorFindings),

@@ -236,6 +236,21 @@ export const PASS_SELECTOR_CSS = String.raw`
    * into the sticky area instead of butting up against the border. */
   box-shadow: 0 -8px 12px -6px color-mix(in srgb, var(--bg) 60%, transparent);
 }
+/* When the Advanced settings pane is open, drop sticky so the user can
+ * scroll the whole panel without the run-card cutting off the controls.
+ * Background + shadow also reset to match the natural flow. The :has()
+ * selector checks for the live DOM state directly (advanced-pane sibling
+ * is visible) so we don't depend on a JS class toggle that could fall
+ * out of sync after persist + reload. */
+body.advanced-open .section--run,
+.left-full:has(#advanced-passes:not([hidden])) .section--run{
+  position: static;
+  margin: 0;
+  padding: 0;
+  z-index: auto;
+  background: none;
+  box-shadow: none;
+}
 .run-card{
   display: flex; flex-direction: column;
   /* Tightened from --s-3 (12px) to --s-2 (8px). The card was visually

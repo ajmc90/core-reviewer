@@ -158,6 +158,11 @@ export class ReviewPanel {
       vscode.commands.executeCommand('claudeReviewer.askFollowUp', msg.id);
     } else if (msg?.type === 'export') {
       vscode.commands.executeCommand('claudeReviewer.exportReport');
+    } else if (msg?.type === 'resetCalibration') {
+      // Triggered from the cost-pill breakdown footer and the advanced
+      // options "Clear calibration samples…" button. Delegates to the
+      // command so the QuickPick + modal confirm flow lives in one place.
+      vscode.commands.executeCommand('claudeReviewer.resetCalibration');
     } else if (msg?.type === 'refreshBranches') {
       await this.refreshBranches();
     } else if (msg?.type === 'fetchBranches') {
@@ -420,6 +425,10 @@ export class ReviewPanel {
     }
 
     const est = estimateReviewCost({ ...input, calibration });
+    // Surface sample counts so the cost-pill breakdown can show the user how
+    // many past runs the estimator is calibrating against, and link to the
+    // reset command when they want to wipe them.
+    const sampleCounts = sampleStore.getSampleCounts();
     this.post({
       type: 'estimate',
       reqId,
@@ -431,6 +440,7 @@ export class ReviewPanel {
       depth,
       useSessionReuse,
       estimate: est,
+      sampleCounts,
     });
   }
 
@@ -445,11 +455,16 @@ export class ReviewPanel {
    */
   private postCurrentSettings(): void {
     const cfg = vscode.workspace.getConfiguration('claudeReviewer');
+    const scope = cfg.get<string>('sessionReuseScope', 'within-phase');
     this.post({
       type: 'settings',
       depth: cfg.get<string>('reasoningDepth', 'deep'),
-      useSessionReuse: cfg.get<boolean>('useSessionReuse', true),
+      // Derived from scope — kept on the message for downstream readers
+      // (cost pill, estimator) that still treat it as a boolean signal.
+      useSessionReuse: scope !== 'off',
       developerDiagnostics: cfg.get<boolean>('developerDiagnostics', false),
+      optimizations: cfg.get<string>('optimizations', 'recommended'),
+      sessionReuseScope: scope,
     });
   }
 
@@ -467,8 +482,9 @@ export class ReviewPanel {
   private async updateSetting(key: string, value: unknown): Promise<void> {
     const ALLOWED: ReadonlySet<string> = new Set([
       'reasoningDepth',
-      'useSessionReuse',
       'developerDiagnostics',
+      'optimizations',
+      'sessionReuseScope',
     ]);
     if (!ALLOWED.has(key)) {
       this.post({ type: 'settingUpdated', key, ok: false, error: 'not_allowed' });
@@ -493,6 +509,16 @@ export class ReviewPanel {
 
   setPartialSummary(summary: PartialReviewSummary | null) {
     this.post({ type: 'partialSummary', summary });
+  }
+
+  /**
+   * Tell the panel its cached estimate is stale and should be refetched.
+   * Used after we wipe calibration samples so the cost pill's confidence
+   * badge + footer sample-count update without waiting for the user to
+   * change a setting or branch.
+   */
+  requestEstimateRefresh() {
+    this.post({ type: 'recomputeEstimate' });
   }
 
   /** Re-render the entire panel HTML in the new language and replay state. */

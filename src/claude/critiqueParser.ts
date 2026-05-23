@@ -1,6 +1,6 @@
-import { Finding, Severity, Category } from '../types';
+import { Finding, ReviewSummary, Severity, Category } from '../types';
 import { Lang } from '../i18n';
-import { extractJson } from './parser';
+import { extractJson, normalizeVerdict } from './parser';
 
 export type CritiqueAction = 'keep' | 'drop' | 'merge' | 'revise';
 
@@ -20,6 +20,12 @@ export interface CritiqueParseResult {
   decisions: CritiqueDecision[];
   /** Additive new findings; may carry temporary ids like "nf1" referenced by merges. */
   newFindings: any[];
+  /**
+   * optional summary the model emits when asked. Replaces a separate
+   * summary pass when present. Same shape as ReviewSummary (with branch
+   * metadata filled in by the orchestrator since the model doesn't know it).
+   */
+  summary?: ReviewSummary;
 }
 
 const VALID_ACTIONS: CritiqueAction[] = ['keep', 'drop', 'merge', 'revise'];
@@ -39,17 +45,24 @@ const VALID_CATEGORY: Category[] = [
  * `findings[]` (we don't filter those out here — the orchestrator does, since
  * only it knows which ids were prior).
  */
-export function parseCritiqueOutput(text: string): CritiqueParseResult {
-  const jsonStr = extractJson(text);
-  if (!jsonStr) return { decisions: [], newFindings: [] };
+export function parseCritiqueOutput(text: string, structured?: unknown): CritiqueParseResult {
   let raw: any;
-  try { raw = JSON.parse(jsonStr); }
-  catch {
-    const repaired = jsonStr
-      .replace(/,\s*([\]}])/g, '$1')
-      .replace(/[“”]/g, '"')
-      .replace(/[‘’]/g, "'");
-    try { raw = JSON.parse(repaired); } catch { return { decisions: [], newFindings: [] }; }
+  if (structured && typeof structured === 'object') {
+    // pre-validated by the CLI's --json-schema path. Trust the shape
+    // but still normalize each decision in the loop below — schema enforces
+    // type, not edge cases like unknown action strings.
+    raw = structured;
+  } else {
+    const jsonStr = extractJson(text);
+    if (!jsonStr) return { decisions: [], newFindings: [] };
+    try { raw = JSON.parse(jsonStr); }
+    catch {
+      const repaired = jsonStr
+        .replace(/,\s*([\]}])/g, '$1')
+        .replace(/[“”]/g, '"')
+        .replace(/[‘’]/g, "'");
+      try { raw = JSON.parse(repaired); } catch { return { decisions: [], newFindings: [] }; }
+    }
   }
 
   const decisionsIn = Array.isArray(raw.decisions) ? raw.decisions : [];
@@ -57,7 +70,13 @@ export function parseCritiqueOutput(text: string): CritiqueParseResult {
   for (const d of decisionsIn) {
     if (!d || typeof d !== 'object') continue;
     if (typeof d.id !== 'string' || !d.id) continue;
-    const action: CritiqueAction = VALID_ACTIONS.includes(d.action) ? d.action : 'drop';
+    // normalize before validating so "REVISE" / " revise " / "Revize"
+    // map to the right action. Unknown actions degrade to 'keep' (safe —
+    // never silently delete a finding) rather than 'drop' (which used to
+    // wipe findings when the model emitted a typo).
+    const normalizedAction = String(d.action ?? '').toLowerCase().trim();
+    const matched = VALID_ACTIONS.find((a) => a === normalizedAction);
+    const action: CritiqueAction = matched ?? 'keep';
     const out: CritiqueDecision = { id: d.id, action };
     if (action !== 'keep') {
       out.reason = typeof d.reason === 'string' ? d.reason : '';
@@ -78,7 +97,31 @@ export function parseCritiqueOutput(text: string): CritiqueParseResult {
   }
 
   const newFindings = Array.isArray(raw.findings) ? raw.findings : [];
-  return { decisions, newFindings };
+
+  // optional summary the model emits when embedSummary was on.
+  // Normalize the verdict like parser.ts does for the standalone summary
+  // pass so the result is identical between paths. branch/baseBranch/
+  // file counts are filled in by the orchestrator (the model doesn't see
+  // them).
+  let summary: ReviewSummary | undefined;
+  if (raw.summary && typeof raw.summary === 'object') {
+    const s = raw.summary;
+    summary = {
+      branch: '',
+      baseBranch: '',
+      filesChanged: 0,
+      linesAdded: 0,
+      linesRemoved: 0,
+      overallVerdict: normalizeVerdict(s.overallVerdict),
+      executiveSummary: typeof s.executiveSummary === 'string' ? s.executiveSummary : '',
+      topConcerns: Array.isArray(s.topConcerns) ? s.topConcerns.map(String) : [],
+      strengths: Array.isArray(s.strengths) ? s.strengths.map(String) : [],
+      riskScore: typeof s.riskScore === 'number' ? s.riskScore : 0,
+      generatedAt: new Date().toISOString(),
+    };
+  }
+
+  return { decisions, newFindings, summary };
 }
 
 /**

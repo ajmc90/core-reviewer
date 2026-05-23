@@ -1,5 +1,7 @@
 import { Finding, PartialReviewState, isVisibleFinding } from '../../types';
 import { OrchestratorDeps } from './types';
+import { FindingLedger } from './ledger';
+import { diagnoseChecklist } from '../../claude/prompts/specialists/gaps-checklist';
 
 /**
  * Developer diagnostics: emit a structured dump of every surviving finding to
@@ -78,5 +80,32 @@ export function emitDeveloperDiagnostics(
       deps.log(`[devhidden] ${JSON.stringify(record)}`);
     }
   }
+  // dump the FindingLedger so we can verify shortIds are stable
+  // across resume + that the model is actually using extendsFinding when
+  // the flag is on. Single block, easy to grep with [devledger].
+  const ledger = deps.ledger as FindingLedger | undefined;
+  if (ledger && ledger.size() > 0) {
+    deps.log(`[devledger] ledger has ${ledger.size()} entries, useFindingLedger=${deps.useFindingLedger === true}`);
+    const extendsCount = state.findings.filter((f) => f.extendsFinding).length;
+    deps.log(`[devledger] extendsRate=${state.findings.length > 0 ? (extendsCount / state.findings.length).toFixed(2) : '0'} (${extendsCount}/${state.findings.length} findings declared extensions)`);
+    // Single multi-line block so the grouped layout reads correctly.
+    deps.log(`[devledger] grouped snapshot:\n${ledger.renderGroupedByFile()}`);
+  }
+
+  // dump the gaps checklist diagnosis so we can verify which items
+  // were dropped because of active specialists.
+  if (deps.gapsConditionalChecklist && state.opts.passes.gaps) {
+    const { kept, dropped } = diagnoseChecklist({
+      excludeSecurity: state.opts.passes.security,
+      excludeAccessibility: state.opts.passes.accessibility,
+      excludeTests: state.opts.passes.tests,
+      excludePerformance: state.opts.passes.performance,
+    });
+    deps.log(`[devgaps] checklist: kept ${kept.length}, dropped ${dropped.length} items`);
+    for (const d of dropped) {
+      deps.log(`[devgaps]   dropped (${d.reason}): ${d.question}`);
+    }
+  }
+
   deps.log(`[devdiag] --- end-of-run dump complete ---`);
 }

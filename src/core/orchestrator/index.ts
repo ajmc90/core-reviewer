@@ -7,6 +7,7 @@ import { makeSummary } from './passes/summary';
 import { report } from './helpers';
 import { emitTelemetry, ReviewMetricsAccumulator } from './telemetry';
 import { emitDeveloperDiagnostics } from './devDiagnostics';
+import { setCacheFriendlyMode } from '../../claude/prompts/system';
 
 export { ReviewPausedError } from './errors';
 export type { OrchestratorDeps } from './types';
@@ -15,6 +16,20 @@ export class ReviewOrchestrator {
   constructor(private deps: OrchestratorDeps) {}
 
   async review(opts: ReviewOptions): Promise<ReviewResult> {
+    // scope the cache-friendly system-prompt switch to this run via
+    // try/finally. The module-level flag in claude/prompts/system means
+    // any prompt built while a review is in flight gets the cache-friendly
+    // preamble; the finally block resets it so other code paths (estimator
+    // preview, etc.) see default behavior again.
+    setCacheFriendlyMode(this.deps.cacheFriendlySystemPrompt === true);
+    try {
+      return await this.runReview(opts);
+    } finally {
+      setCacheFriendlyMode(false);
+    }
+  }
+
+  private async runReview(opts: ReviewOptions): Promise<ReviewResult> {
     const start = Date.now();
     const { events } = this.deps;
 
@@ -49,25 +64,47 @@ export class ReviewOrchestrator {
 
     await runRemainingPasses(this.deps, state);
 
-    // Match the message style of every other pass (just the pass name) so the
-    // VS Code notification tooltip reads consistently as "Reviewing X: Final
-    // summary" instead of switching to a verbose verb phrase only here.
-    report(this.deps.progress, this.deps.log, 'Final summary', 5);
-    events?.emit({ kind: 'phaseStart', phase: 'critique', at: Date.now() });
-    events?.emit({ kind: 'passStart', pass: 'summary', label: 'Final summary', at: Date.now() });
-    const summaryStart = Date.now();
-    const { summary, metrics: summaryMetrics } = await makeSummary(this.deps, state.opts, state.ctx, state.stat, state.findings);
-    const summaryDurationMs = Date.now() - summaryStart;
-    events?.emit({
-      kind: 'passDone',
-      pass: 'summary',
-      findingCount: 0,
-      durationMs: summaryDurationMs,
-      usage: summaryMetrics?.usage,
-      toolsInvoked: summaryMetrics?.toolsInvoked,
-      apiRetries: summaryMetrics?.apiRetries,
-      at: Date.now(),
-    });
+    // when critique embedded the summary in its own response we
+    // skip the dedicated summary pass entirely. Saves one CLI call + the
+    // re-stringification of all findings the summary prompt would have
+    // required. The embedded version is identical in shape (we filled in
+    // overallVerdict via normalizeVerdict server-side) and gets the same
+    // branch metadata patched in below.
+    let summary;
+    let summaryMetrics;
+    let summaryDurationMs = 0;
+    if (state.embeddedSummary) {
+      this.deps.log('Summary pass skipped — using embedded summary from critique.');
+      events?.emit({ kind: 'phaseStart', phase: 'critique', at: Date.now() });
+      events?.emit({ kind: 'passStart', pass: 'summary', label: 'Final summary (from critique)', at: Date.now() });
+      summary = state.embeddedSummary;
+      events?.emit({
+        kind: 'passDone',
+        pass: 'summary',
+        findingCount: 0,
+        durationMs: 0,
+        at: Date.now(),
+      });
+    } else {
+      report(this.deps.progress, this.deps.log, 'Final summary', 5);
+      events?.emit({ kind: 'phaseStart', phase: 'critique', at: Date.now() });
+      events?.emit({ kind: 'passStart', pass: 'summary', label: 'Final summary', at: Date.now() });
+      const summaryStart = Date.now();
+      const result = await makeSummary(this.deps, state.opts, state.ctx, state.stat, state.findings);
+      summary = result.summary;
+      summaryMetrics = result.metrics;
+      summaryDurationMs = Date.now() - summaryStart;
+      events?.emit({
+        kind: 'passDone',
+        pass: 'summary',
+        findingCount: 0,
+        durationMs: summaryDurationMs,
+        usage: summaryMetrics?.usage,
+        toolsInvoked: summaryMetrics?.toolsInvoked,
+        apiRetries: summaryMetrics?.apiRetries,
+        at: Date.now(),
+      });
+    }
     if (summaryMetrics) {
       emitTelemetry(
         this.deps,
@@ -84,6 +121,13 @@ export class ReviewOrchestrator {
 
     const visibleCount = state.findings.filter(isVisibleFinding).length;
     const runDurationMs = Date.now() - start;
+    // feed findings + critique outcome into the accumulator before
+    // finalize so the derived metrics are populated.
+    const extendingCount = state.findings.filter((f) => f.extendsFinding).length;
+    metricsAccumulator.recordFindings(state.findings.length, extendingCount);
+    const droppedCritique = state.findings.filter((f) => f.decision === 'drop').length;
+    const mergedCritique = state.findings.filter((f) => f.decision === 'merge').length;
+    metricsAccumulator.recordCritique(droppedCritique, droppedCritique + mergedCritique + visibleCount);
     const reviewMetrics = metricsAccumulator.finalize(
       visibleCount,
       state.enrichedDiff.length,
@@ -115,8 +159,41 @@ export class ReviewOrchestrator {
         totalOutputTokens: reviewMetrics.totalOutputTokens,
         perPassTokens: reviewMetrics.perPassTokens,
         totalDurationMs: reviewMetrics.totalDurationMs,
+        // surface derived metrics so the panel + history can show
+        // health chips on every review (live and persisted).
+        cacheHitRate: reviewMetrics.cacheHitRate,
+        schemaSuccessRate: reviewMetrics.schemaSuccessRate,
+        extendsRate: reviewMetrics.extendsRate,
+        critiqueDropRate: reviewMetrics.critiqueDropRate,
+        parallelSpeedup: reviewMetrics.parallelSpeedup,
       },
     };
+    // emit a human-readable insights summary into the live log so
+    // the user sees the health chips immediately, no breakdown click needed.
+    // Only formats present (non-undefined) metrics so we don't lie about
+    // schemaSuccessRate when no pass used schemas.
+    const insightParts: string[] = [];
+    if (reviewMetrics.cacheHitRate !== undefined) {
+      insightParts.push(`cache ${Math.round(reviewMetrics.cacheHitRate * 100)}%`);
+    }
+    if (reviewMetrics.schemaSuccessRate !== undefined) {
+      insightParts.push(`schema-validated ${Math.round(reviewMetrics.schemaSuccessRate * 100)}%`);
+    }
+    if (reviewMetrics.extendsRate !== undefined && reviewMetrics.extendsRate > 0) {
+      insightParts.push(`${Math.round(reviewMetrics.extendsRate * 100)}% findings extend prior`);
+    }
+    if (reviewMetrics.parallelSpeedup !== undefined && reviewMetrics.parallelSpeedup > 1.2) {
+      insightParts.push(`${reviewMetrics.parallelSpeedup.toFixed(1)}× parallel speedup`);
+    }
+    if (insightParts.length > 0) {
+      events?.emit({
+        kind: 'log',
+        level: 'info',
+        message: 'Review insights: ' + insightParts.join(' · '),
+        at: Date.now(),
+      });
+    }
+
     events?.emit({
       kind: 'done',
       verdict: result.summary.overallVerdict,

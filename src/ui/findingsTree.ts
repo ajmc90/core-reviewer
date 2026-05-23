@@ -68,9 +68,19 @@ export class FindingsTreeProvider implements vscode.TreeDataProvider<Node> {
       return item;
     }
     const f = element.finding;
-    const item = new vscode.TreeItem(f.title, vscode.TreeItemCollapsibleState.None);
+    // prefix the title with a relationship glyph when the finding
+    // extends/contradicts/tightens another via the ledger. Keeps the visual
+    // hierarchy obvious without changing the tree shape (no nested children).
+    const relPrefix = f.relationship === 'contradicts' ? '⇌ '
+      : f.relationship === 'tightens' ? '⇪ '
+      : f.relatedTo || f.extendsFinding ? '↳ '
+      : '';
+    const item = new vscode.TreeItem(relPrefix + f.title, vscode.TreeItemCollapsibleState.None);
     item.description = `${path.basename(f.file)}:${f.range.startLine}`;
-    item.tooltip = `${f.file}:${f.range.startLine}-${f.range.endLine}\n\n${f.description}`;
+    const relTooltip = f.relationship && f.relatedTo
+      ? `\n\n${f.relationship === 'contradicts' ? 'Contradicts' : f.relationship === 'tightens' ? 'Tightens' : 'Extends'} a prior finding.`
+      : '';
+    item.tooltip = `${f.file}:${f.range.startLine}-${f.range.endLine}${relTooltip}\n\n${f.description}`;
     item.contextValue = f.suggestedFix ? 'finding-with-fix' : 'finding';
     item.iconPath = severityIcon(f.severity);
     item.command = {

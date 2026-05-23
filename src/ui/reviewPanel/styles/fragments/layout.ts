@@ -7,7 +7,11 @@ export const LAYOUT_CSS = String.raw`
  * ────────────────────────────────────────────────────────────── */
 .app{ display:grid; grid-template-rows:auto 1fr; height:100vh }
 
-header{
+/* Top-level page header only. Scoped to header[role="banner"] (the single
+ * banner element at the top of the app) so nested <header> elements inside
+ * cards — e.g. .adv-opt__header in the Advanced settings card — don't
+ * inherit the layout/sticky styles intended for the global bar. */
+header[role="banner"]{
   display:flex; align-items:center; gap:var(--s-3); flex-wrap:wrap;
   padding: var(--s-3) var(--s-5);
   border-bottom: 1px solid var(--border);

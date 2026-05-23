@@ -197,6 +197,50 @@ export const COST_PILL_CSS = String.raw`
   border-left: 3px solid color-mix(in srgb, var(--accent) 50%, transparent);
 }
 
+/* ─── Calibration footer (inside breakdown popover) ─────────── */
+/* Sits at the bottom of the popover so the eye naturally lands on it after
+ * reading the table + range. Visually quiet — it's a maintenance affordance,
+ * not a primary action. The reset button only renders when there are samples
+ * to reset; cold state shows just the explanatory copy in muted color. */
+.cost-breakdown__calib{
+  display: flex; align-items: center; gap: var(--s-2);
+  margin-top: var(--s-3);
+  padding-top: var(--s-2);
+  border-top: 1px dashed color-mix(in srgb, var(--border) 70%, transparent);
+}
+.cost-breakdown__calib--cold{ justify-content: flex-start }
+.cost-breakdown__calib-msg{
+  flex: 1 1 auto;
+  font-size: 10px;
+  color: var(--fg-subtle);
+  line-height: 1.4;
+}
+.cost-breakdown__calib-reset{
+  flex: 0 0 auto;
+  display: inline-flex; align-items: center; gap: 4px;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  color: var(--fg-subtle);
+  font: inherit; font-size: 10px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.cost-breakdown__calib-reset:hover{
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
+}
+.cost-breakdown__calib-reset:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.cost-breakdown__calib-reset-icon{
+  font-size: 11px; line-height: 1;
+  opacity: 0.8;
+}
+
 /* ─── Confirmation modal (large runs) ───────────────────────── */
 .cost-confirm-overlay{
   position: fixed; inset: 0;

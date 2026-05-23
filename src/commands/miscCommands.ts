@@ -8,6 +8,7 @@ import { GitService } from '../git/gitService';
 import { estimateReviewCost, buildEstimatorInput } from '../core/estimator';
 import { SampleStore } from '../core/estimator/sampleStore';
 import { PassName } from '../core/events/events';
+import { ReviewPanel } from '../ui/reviewPanel';
 
 export function registerMiscCommands(rt: ExtensionRuntime): vscode.Disposable[] {
   return [
@@ -136,6 +137,80 @@ export function registerMiscCommands(rt: ExtensionRuntime): vscode.Disposable[] 
         rt.log(`[samples] ${new Date(s.at).toISOString()}  ${s.totalTokens.toLocaleString()} tok (cache ${cachePct}%)  ${dur}  ${s.actualFindingsCount} findings  depth=${s.depth}  sessions=${s.useSessionReuse}`);
       }
       vscode.window.showInformationMessage(`Samples: workspace=${counts.workspace} global=${counts.global} (see Output channel)`);
+    }),
+    // Reset estimator calibration data. Two-step UX:
+    //   1) QuickPick to pick scope (workspace / global / both), with the
+    //      current counts inline so the user knows what they'd wipe.
+    //   2) Modal warning to confirm — the wipe is irreversible (we don't
+    //      keep a tombstone) and the next estimates will be heuristic-only
+    //      until 5+ new samples accumulate.
+    // The samples are stored in VS Code's workspaceState / globalState
+    // mementos, not on disk we own — so this is the only supported way
+    // to remove them.
+    vscode.commands.registerCommand('claudeReviewer.resetCalibration', async () => {
+      const sampleStore = new SampleStore(rt.ctx);
+      const counts = sampleStore.getSampleCounts();
+      const total = counts.workspace + counts.global;
+      if (total === 0) {
+        vscode.window.showInformationMessage(rt.tr('notif.resetCalibrationEmpty'));
+        return;
+      }
+      type ScopePick = vscode.QuickPickItem & { scope: 'workspace' | 'global' | 'both' };
+      const items: ScopePick[] = [
+        {
+          scope: 'workspace',
+          label: `$(folder) ${rt.tr('resetCalibration.workspace.label')}`,
+          description: rt.tr('resetCalibration.count', { count: String(counts.workspace) }),
+          detail: rt.tr('resetCalibration.workspace.detail'),
+        },
+        {
+          scope: 'global',
+          label: `$(globe) ${rt.tr('resetCalibration.global.label')}`,
+          description: rt.tr('resetCalibration.count', { count: String(counts.global) }),
+          detail: rt.tr('resetCalibration.global.detail'),
+        },
+        {
+          scope: 'both',
+          label: `$(trash) ${rt.tr('resetCalibration.both.label')}`,
+          description: rt.tr('resetCalibration.count', { count: String(total) }),
+          detail: rt.tr('resetCalibration.both.detail'),
+        },
+      ];
+      const picked = await vscode.window.showQuickPick(items, {
+        title: rt.tr('resetCalibration.pickTitle'),
+        placeHolder: rt.tr('resetCalibration.pickPlaceholder'),
+        ignoreFocusOut: true,
+      });
+      if (!picked) return;
+      const willWipe =
+        picked.scope === 'workspace' ? counts.workspace :
+        picked.scope === 'global' ? counts.global :
+        total;
+      if (willWipe === 0) {
+        vscode.window.showInformationMessage(rt.tr('notif.resetCalibrationScopeEmpty'));
+        return;
+      }
+      const confirmLabel = rt.tr('resetCalibration.confirmButton');
+      const choice = await vscode.window.showWarningMessage(
+        rt.tr('resetCalibration.confirmTitle', { count: String(willWipe) }),
+        {
+          modal: true,
+          detail: rt.tr('resetCalibration.confirmDetail'),
+        },
+        confirmLabel,
+      );
+      if (choice !== confirmLabel) return;
+      const wiped = await sampleStore.reset(picked.scope);
+      const wipedTotal = wiped.workspace + wiped.global;
+      rt.log(`[resetCalibration] scope=${picked.scope} wiped workspace=${wiped.workspace} global=${wiped.global}`);
+      // Nudge the open panel (if any) so its cost-pill estimate refetches
+      // with the new sample counts — otherwise the cached state still shows
+      // a 'calibrated' badge + reset button against samples that no longer
+      // exist, and the user has to reload the window to see it update.
+      ReviewPanel.currentInstance()?.requestEstimateRefresh();
+      vscode.window.showInformationMessage(
+        rt.tr('notif.resetCalibrationDone', { count: String(wipedTotal) }),
+      );
     }),
   ];
 }

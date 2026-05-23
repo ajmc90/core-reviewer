@@ -8,6 +8,8 @@ import { runConsolidationPass } from './passes/consolidation';
 import { buildSpecialistPasses } from './passes/specialists';
 import { buildCompletenessPasses } from './passes/completeness';
 import { dedupeFindings } from '../../claude/parser';
+import { FindingLedger } from './ledger';
+import { runSpecialistsInParallel } from './parallelRunner';
 
 /**
  * Execute the five-phase pipeline (discovery → specialists → consolidation →
@@ -39,6 +41,14 @@ export async function runRemainingPasses(
         deps.log(`[explore] intra-pass dedupe: ${rawFindings.length} → ${findings.length}`);
       }
       state.findings.push(...findings);
+      // register explore findings in the ledger so downstream specialists
+      // can reference them via shortId in extendsFinding. Explore is the first
+      // generative pass so the ledger starts populating here.
+      const ledger = deps.ledger as FindingLedger | undefined;
+      if (ledger) {
+        for (const f of findings) ledger.register(f);
+        state.ledgerSnapshot = ledger.snapshot();
+      }
       if (changeMap.length > 0) {
         state.changeMap = changeMap;
         events?.emit({ kind: 'changeMap', entries: changeMap, at: Date.now() });
@@ -55,12 +65,24 @@ export async function runRemainingPasses(
   // something. This avoids the failure mode the user reported — two specialist
   // passes both flagging the same SQL injection, leaving duplicate cards in
   // the grid until critique finally collapsed them ~minutes later.
+  //
+  // when claudeReviewer.parallelSpecialists is on, all runnable
+  // specialists are fired concurrently (4× wall-time on a 4-specialist
+  // run). The ledger is snapshotted before the batch so each task sees
+  // the same baseline; consolidation runs ONCE at the end instead of
+  // between each pass. Default off — opt-in until field-tested.
   const specialists = buildSpecialistPasses(deps, state);
   const anySpecialistActive = specialists.some((s) => s.condition);
   if (anySpecialistActive) events?.emit({ kind: 'phaseStart', phase: 'specialists', at: Date.now() });
-  for (const step of specialists) {
-    await runPlannedPass(deps, step, state);
-    runConsolidationPass(deps, state, /*silent=*/ false, /*onlyIfMerged=*/ true);
+  if (deps.parallelSpecialists === true && anySpecialistActive) {
+    await runSpecialistsInParallel(deps, state, specialists, {
+      maxConcurrency: deps.parallelSpecialistsConcurrency ?? 4,
+    });
+  } else {
+    for (const step of specialists) {
+      await runPlannedPass(deps, step, state);
+      runConsolidationPass(deps, state, /*silent=*/ false, /*onlyIfMerged=*/ true);
+    }
   }
 
   // ── PHASE C — CONSOLIDATION (local, no CLI) ─────────────────────
@@ -73,7 +95,29 @@ export async function runRemainingPasses(
   }
 
   // ── PHASE D — COMPLETENESS & ALTERNATIVES ───────────────────────
-  const completeness = buildCompletenessPasses(deps, state);
+  // when gaps/permute are embedded inside critique (deep depth +
+  // flags on), skip the standalone passes — critique will surface those
+  // findings itself in its single call. Falls back to standalone when
+  // depth is fast/balanced or the user explicitly toggled gaps/permute
+  // off in opts.passes.
+  const isDeep = state.opts.depth === 'deep' || state.opts.depth === 'obsessive';
+  const gapsEmbedded = isDeep && deps.embedGapsInCritique === true && state.opts.passes.critique;
+  const alternativesEmbedded = isDeep && deps.embedAlternativesInCritique === true && state.opts.passes.critique;
+  const completeness = buildCompletenessPasses(deps, state).filter((step) => {
+    if (step.pass === 'gaps' && gapsEmbedded) {
+      state.skippedPasses.push('gaps');
+      state.conditionalSkips = { ...(state.conditionalSkips ?? {}), gaps: 'absorbed by critique ()' };
+      events?.emit({ kind: 'conditionalSkip', pass: 'gaps', reason: 'absorbed by critique ()', at: Date.now() });
+      return false;
+    }
+    if (step.pass === 'permute' && alternativesEmbedded) {
+      state.skippedPasses.push('permute');
+      state.conditionalSkips = { ...(state.conditionalSkips ?? {}), permute: 'absorbed by critique ()' };
+      events?.emit({ kind: 'conditionalSkip', pass: 'permute', reason: 'absorbed by critique ()', at: Date.now() });
+      return false;
+    }
+    return true;
+  });
   const anyCompletenessActive = completeness.some((s) => s.condition);
   if (anyCompletenessActive) events?.emit({ kind: 'phaseStart', phase: 'completeness', at: Date.now() });
   for (const step of completeness) {
@@ -87,7 +131,13 @@ export async function runRemainingPasses(
   if (state.opts.passes.critique && shouldRun(deps, 'critique', state)) {
     events?.emit({ kind: 'phaseStart', phase: 'critique', at: Date.now() });
     await executePassWithDecisions(deps, 'critique', 'Self-critique', 8, state, async () => {
-      const { findings: all, counts, metrics } = await runCritiquePass(deps, state);
+      const { findings: all, counts, metrics, summary: embeddedSummary } = await runCritiquePass(deps, state);
+      // stash embedded summary on state so review() can pick it up
+      // and skip the dedicated summary pass when present.
+      if (embeddedSummary) {
+        state.embeddedSummary = embeddedSummary;
+        deps.log('[critique] received embedded summary; the dedicated summary pass will be skipped');
+      }
       // Critique returns the FULL set: kept + revised + new (visible) +
       // dropped + merged (hidden by default, surfaced in the "Revised" chip).
       // Dedupe only across the VISIBLE subset — running dedupe on dropped
@@ -100,6 +150,16 @@ export async function runRemainingPasses(
       }
       const finalFindings = [...dedupedVisible, ...hidden];
       state.findings.splice(0, state.findings.length, ...finalFindings);
+      // rebuild ledger so shortIds correspond to the FINAL set.
+      // post-critique. Any later pass (none today, but future-safe) will
+      // see consistent ids. We rebuild rather than incrementally update
+      // because critique can drop, merge, or revise — too many edge cases
+      // to mutate the existing ledger correctly.
+      const ledger = deps.ledger as FindingLedger | undefined;
+      if (ledger) {
+        ledger.rebuild(finalFindings);
+        state.ledgerSnapshot = ledger.snapshot();
+      }
 
       // replaceAll: critique returns the FULL revised finding set so the
       // panel must replace its mirror of state.findings instead of appending.

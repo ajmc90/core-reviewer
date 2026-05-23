@@ -54,6 +54,18 @@ export type ReviewEvent =
   // only the critique pass sets this, but it's exposed so future passes can
   // opt in without the panel needing to know their name.
   | { kind: 'findingAdded'; finding: any; replaceAll?: boolean; at: number }
+  // a newly emitted finding explicitly extends a prior one via the
+  // FindingLedger shortId mechanism. UI uses this to draw the connection
+  // (nested card under parent, badge on the child) without re-parsing every
+  // finding. childId/parentId are real ids; relationship is the LLM-declared
+  // kind (extends / contradicts / tightens).
+  | {
+      kind: 'findingExtends';
+      childId: string;
+      parentId: string;
+      relationship: 'extends' | 'contradicts' | 'tightens';
+      at: number;
+    }
   // The explore pass produced a per-file changeMap. UI uses it to render the
   // "Changes in this branch" section above the findings grid.
   | { kind: 'changeMap'; entries: ChangeMapEntry[]; at: number }
@@ -71,6 +83,18 @@ export type ReviewEvent =
       dropped: number;
       merged: number;
       newFindings: number;
+      at: number;
+    }
+  // critique decision-rate guardrail. When critique drops or
+  // restructures unusually aggressively the panel surfaces a sub-banner
+  // pointing the user to the Revised tab + a per-finding Restore action.
+  // Severity is qualitative so future guardrails (e.g. "almost no decisions
+  // emitted") can share the event shape.
+  | {
+      kind: 'critiqueAlert';
+      severity: 'high-drop-rate' | 'parse-degraded';
+      dropped?: number;
+      total?: number;
       at: number;
     }
   // A pass was skipped because a runtime condition was not met (e.g. permute

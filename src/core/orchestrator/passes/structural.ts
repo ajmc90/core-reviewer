@@ -16,14 +16,28 @@ export async function runStructuralPass(
   state: PartialReviewState,
 ): Promise<{ findingCount: number; metrics: PassMetrics }> {
   const { log, workspaceRoot } = deps;
+  // delegate to the built-in Explore sub-agent when the flag is on.
+  // The sub-agent runs in its own context window with Haiku (faster, cheaper)
+  // and returns only the summary — keeping the structural pass's output
+  // shape identical while cutting the cost ~5×. Falls back to the
+  // historical Read/Grep/Glob path when the flag is off.
+  const useExploreSubagent = deps.useExploreSubagent === true;
   const prompt = buildStructuralExplorationPrompt({
     ctx: state.ctx,
     diff: state.rawDiff,
     changedFiles: state.changedFiles,
     conventions: state.conventions,
+    delegateToExploreSubagent: useExploreSubagent,
   });
-  const r = await runCliWithTools(deps, prompt, 'structural', ['Read', 'Grep', 'Glob']);
-  const exploration = parseStructuralOutput(r.text);
+  // Adding the Task tool when subagent delegation is on so the model can
+  // actually invoke Explore. Keeping Read/Grep/Glob in either case so the
+  // model can answer follow-up questions inline if the subagent call
+  // returns something incomplete.
+  const tools = useExploreSubagent
+    ? ['Read', 'Grep', 'Glob', 'Task']
+    : ['Read', 'Grep', 'Glob'];
+  const r = await runCliWithTools(deps, prompt, 'structural', tools);
+  const exploration = parseStructuralOutput(r.text, r.structuredOutput);
   state.structuralRisks = exploration.observedRisks;
   log(`Structural pass: ${exploration.filesToInclude.length} extra files requested, ${exploration.observedRisks.length} risks observed.`);
 

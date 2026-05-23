@@ -13,3 +13,7 @@ pnpm-lock.yaml
 media/icon-source.svg
 public/**
 *.vsix
+# Development docs not for marketplace distribution.
+PLAN_*.md
+MIGRATION_*.md
+RELEASE.md

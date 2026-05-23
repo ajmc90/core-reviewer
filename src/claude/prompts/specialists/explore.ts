@@ -71,6 +71,15 @@ export function buildStructuralExplorationPrompt(args: {
   diff: string;
   changedFiles: DiffFile[];
   conventions: string;
+  /**
+   * when true, the model is told to delegate the file-discovery
+   * work to the built-in Explore sub-agent (Haiku, read-only, isolated
+   * context). The output shape stays the same — we still want
+   * filesToInclude + observedRisks back — but the heavy lifting
+   * (multiple grep/read calls) happens in the sub-agent's window and
+   * only its summary returns to this pass.
+   */
+  delegateToExploreSubagent?: boolean;
 }): string {
   const filesList = args.changedFiles.slice(0, 60).map((f) => `- ${f.path}`).join('\n');
   return [
@@ -89,13 +98,20 @@ export function buildStructuralExplorationPrompt(args: {
     '--- DIFF ---',
     args.diff,
     '',
-    'Identify and use the Read / Grep tools available to you to inspect:',
-    '1. Callers of any function/class added or modified (grep for the symbol).',
-    '2. Test files that exercise the changed code paths.',
-    '3. Type/interface definitions referenced but not shown.',
-    '4. Sibling files in the same module that establish convention.',
-    '5. Files whose behavior depends on contracts the diff might have broken.',
-    '',
+    ...(args.delegateToExploreSubagent ? [
+      'Delegate the file-discovery work to the **Explore** built-in sub-agent (it is fast, runs on Haiku in its own context, and returns only a summary). Invoke it once via the Task tool with thoroughness="medium" and a single clear ask:',
+      '  "Find 5-15 files outside the diff that a thorough reviewer needs: callers of changed symbols, test files for changed code paths, type/interface definitions referenced but not shown, sibling files establishing convention, and files whose contracts the diff may have broken. Return paths + 1-line reasons."',
+      'After Explore returns, synthesize its findings into the JSON shape below. You may add free-text observedRisks based on what Explore reported.',
+      '',
+    ] : [
+      'Identify and use the Read / Grep tools available to you to inspect:',
+      '1. Callers of any function/class added or modified (grep for the symbol).',
+      '2. Test files that exercise the changed code paths.',
+      '3. Type/interface definitions referenced but not shown.',
+      '4. Sibling files in the same module that establish convention.',
+      '5. Files whose behavior depends on contracts the diff might have broken.',
+      '',
+    ]),
     'Be parsimonious — pick the 5-15 most load-bearing files only, not everything. After exploring, RESPOND with a JSON object of this exact shape (no prose):',
     '',
     '{',

@@ -114,24 +114,35 @@ function extractBalancedObjects(text: string): string[] {
 export function parseClaudeOutput(
   text: string,
   lang: Lang = 'en',
+  /**
+   * pre-validated object from the CLI's --json-schema path. When
+   * provided, skip extractJson + soft-repair entirely and treat this as
+   * the canonical raw. Passing null/undefined falls back to text parsing
+   * for older CLI versions or callers that opted out of schema mode.
+   */
+  structured?: unknown,
 ): { summary?: ReviewSummary; findings: Finding[]; changeMap?: ChangeMapEntry[] } {
-  const jsonStr = extractJson(text);
-  if (!jsonStr) {
-    return { findings: [] };
-  }
   let raw: RawOutput;
-  try {
-    raw = JSON.parse(jsonStr);
-  } catch {
-    // attempt a soft-repair: trim trailing commas, fix smart quotes
-    const repaired = jsonStr
-      .replace(/,\s*([\]}])/g, '$1')
-      .replace(/[“”]/g, '"')
-      .replace(/[‘’]/g, "'");
-    try {
-      raw = JSON.parse(repaired);
-    } catch {
+  if (structured && typeof structured === 'object') {
+    raw = structured as RawOutput;
+  } else {
+    const jsonStr = extractJson(text);
+    if (!jsonStr) {
       return { findings: [] };
+    }
+    try {
+      raw = JSON.parse(jsonStr);
+    } catch {
+      // attempt a soft-repair: trim trailing commas, fix smart quotes
+      const repaired = jsonStr
+        .replace(/,\s*([\]}])/g, '$1')
+        .replace(/[“”]/g, '"')
+        .replace(/[‘’]/g, "'");
+      try {
+        raw = JSON.parse(repaired);
+      } catch {
+        return { findings: [] };
+      }
     }
   }
 
@@ -230,6 +241,8 @@ const VALID_CATEGORY: Category[] = [
   'other',
 ];
 
+const VALID_RELATIONSHIP: Array<NonNullable<Finding['relationship']>> = ['extends', 'contradicts', 'tightens'];
+
 function normalizeFinding(f: any, idx: number, lang: Lang): Finding | null {
   if (!f || typeof f !== 'object') return null;
   if (typeof f.file !== 'string' || !f.file) return null;
@@ -238,7 +251,7 @@ function normalizeFinding(f: any, idx: number, lang: Lang): Finding | null {
   const severity: Severity = VALID_SEVERITY.includes(f.severity) ? f.severity : 'minor';
   const category: Category = VALID_CATEGORY.includes(f.category) ? f.category : 'other';
 
-  return {
+  const finding: Finding = {
     id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 8)}`,
     file: f.file,
     range: { startLine, endLine },
@@ -256,6 +269,19 @@ function normalizeFinding(f: any, idx: number, lang: Lang): Finding | null {
     originalLang: lang,
     suggestedFix: f.suggestedFix ? parseSuggestedFix(f.suggestedFix, { startLine, endLine }) : undefined,
   };
+  // ledger-aware fields. extendsFinding MUST match the f\d+ pattern
+  // we publish in the ledger; anything else is the model hallucinating.
+  if (typeof f.extendsFinding === 'string' && /^f\d+$/.test(f.extendsFinding)) {
+    finding.extendsFinding = f.extendsFinding;
+  }
+  if (typeof f.relationship === 'string' && VALID_RELATIONSHIP.includes(f.relationship as NonNullable<Finding['relationship']>)) {
+    finding.relationship = f.relationship as NonNullable<Finding['relationship']>;
+  } else if (finding.extendsFinding && !finding.relationship) {
+    // Default relationship when the model declared a link but skipped the
+    // kind. "extends" is the most common, least surprising fallback.
+    finding.relationship = 'extends';
+  }
+  return finding;
 }
 
 /**
@@ -319,8 +345,10 @@ export function dedupeFindings(findings: Finding[]): Finding[] {
   const buckets: Finding[][] = [];
 
   for (const f of findings) {
-    if (isRelatedFinding(f)) {
-      // Related findings live in their own bucket so they survive dedupe.
+    if (isRelatedFinding(f) || f.extendsFinding) {
+      // Related findings AND ledger-extending findings live in their own
+      // bucket so they survive dedupe. The latter () is the modern
+      // explicit form of "this extends another finding, do not merge".
       buckets.push([f]);
       continue;
     }
@@ -352,10 +380,17 @@ export function dedupeFindings(findings: Finding[]): Finding[] {
 const LINE_PROXIMITY = 5;
 
 function findMatchingBucket(buckets: Finding[][], f: Finding): Finding[] | null {
+  // an explicit extendsFinding declares intent — this finding is
+  // a distinct angle of a known issue, never an accidental dup. Skip the
+  // automatic merge entirely; critique's semantic merge is the only place
+  // we may collapse these (and only when it explicitly decides to).
+  if (f.extendsFinding) return null;
   for (const bucket of buckets) {
     const candidate = bucket[0];
     if (candidate.file !== f.file) continue;
     if (isRelatedFinding(candidate)) continue;
+    // Same logic for the bucket head — an extending candidate is sacred.
+    if (candidate.extendsFinding) continue;
     if (!rangesOverlap(candidate.range, f.range, LINE_PROXIMITY)) continue;
     // 1. Strong signal: titles are clearly similar (normalized equality or
     //    token-overlap above 0.5). Same root cause regardless of category.

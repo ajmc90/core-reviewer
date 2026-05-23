@@ -33,6 +33,14 @@ export class ReviewMetricsAccumulator {
   private perPassTokens: Record<string, number> = {};
   private perPassBuckets: Record<string, ReviewTokenBuckets> = {};
   private passesRun: string[] = [];
+  // derived-metric counters.
+  private schemaEligible = 0;
+  private schemaValidated = 0;
+  private extendingFindings = 0;
+  private totalFindings = 0;
+  private cumulativePassCpuMs = 0;
+  private critiqueDropped = 0;
+  private critiquePriorTotal = 0;
 
   add(pass: PassName, metrics: PassMetrics): void {
     const fresh = metrics.usage.inputTokens ?? 0;
@@ -58,7 +66,48 @@ export class ReviewMetricsAccumulator {
     if (!this.passesRun.includes(pass)) this.passesRun.push(pass);
   }
 
+  /** record whether the pass requested+received a validated JSON. */
+  recordSchemaAttempt(succeeded: boolean): void {
+    this.schemaEligible++;
+    if (succeeded) this.schemaValidated++;
+  }
+
+  /** record per-pass CPU time so we can compute parallel speedup. */
+  recordPassCpuMs(durationMs: number): void {
+    this.cumulativePassCpuMs += durationMs;
+  }
+
+  /** record finding counts so we can compute extendsRate. */
+  recordFindings(total: number, extending: number): void {
+    this.totalFindings = total;
+    this.extendingFindings = extending;
+  }
+
+  /** record critique outcome so we can surface drop-rate post-hoc. */
+  recordCritique(dropped: number, priorTotal: number): void {
+    this.critiqueDropped = dropped;
+    this.critiquePriorTotal = priorTotal;
+  }
+
   finalize(actualFindingsCount: number, enrichedDiffBytes: number, totalDurationMs: number): ReviewMetricsSummary {
+    // derived metrics — undefined when denominator zero so the
+    // panel hides the chip rather than showing 0/0 or NaN.
+    const effectiveInputTotal = this.totalFreshInputTokens + this.totalCacheCreationTokens + this.totalCacheReadTokens;
+    const cacheHitRate = effectiveInputTotal > 0
+      ? this.totalCacheReadTokens / effectiveInputTotal
+      : undefined;
+    const schemaSuccessRate = this.schemaEligible > 0
+      ? this.schemaValidated / this.schemaEligible
+      : undefined;
+    const extendsRate = this.totalFindings > 0
+      ? this.extendingFindings / this.totalFindings
+      : undefined;
+    const critiqueDropRate = this.critiquePriorTotal > 0
+      ? this.critiqueDropped / this.critiquePriorTotal
+      : undefined;
+    const parallelSpeedup = totalDurationMs > 0 && this.cumulativePassCpuMs > 0
+      ? this.cumulativePassCpuMs / totalDurationMs
+      : undefined;
     return {
       totalTokens: this.totalTokens,
       totalFreshInputTokens: this.totalFreshInputTokens,
@@ -71,6 +120,11 @@ export class ReviewMetricsAccumulator {
       actualFindingsCount,
       enrichedDiffBytes,
       totalDurationMs,
+      cacheHitRate,
+      schemaSuccessRate,
+      extendsRate,
+      critiqueDropRate,
+      parallelSpeedup,
     };
   }
 }
@@ -92,7 +146,11 @@ export function emitTelemetry(
   accumulator?: ReviewMetricsAccumulator,
 ): void {
   const { pass, findingCount, passDurationMs, state, metrics } = input;
-  if (accumulator) accumulator.add(pass, metrics);
+  if (accumulator) {
+    accumulator.add(pass, metrics);
+    // per-pass CPU so we can derive parallelSpeedup = sum(passes) / wall.
+    accumulator.recordPassCpuMs(passDurationMs);
+  }
   // Reduce modelUsage to a compact { modelId: {in,out,cacheR,cacheC,$} } shape
   // — keeps the line greppable without exploding when both Haiku and Opus
   // contributed to the same call.

@@ -24,7 +24,7 @@ export async function runFocusedPass(
   log(`[${pass}] prompt = ${prompt.length} chars (${Math.round(prompt.length / 1024)} KB)`);
   const r = await runCli(deps, prompt, pass);
   log(`[${pass}] response = ${r.text.length} chars (${Math.round(r.text.length / 1024)} KB)`);
-  const parsed = parseClaudeOutput(r.text, lang);
+  const parsed = parseClaudeOutput(r.text, lang, r.structuredOutput);
   if (parsed.findings.length === 0 && r.text.length > 0) {
     const preview = r.text.trim().slice(0, 600).replace(/\s+/g, ' ');
     log(`[${pass}] parsed 0 findings. Response preview: ${preview}${r.text.length > 600 ? '…' : ''}`);

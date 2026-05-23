@@ -47,7 +47,7 @@ export async function makeSummary(
   try {
     const r = await runCli(deps, prompt, 'summary');
     const metrics = metricsFromCliResult(r, prompt.length);
-    const parsed = parseClaudeOutput(r.text, opts.lang);
+    const parsed = parseClaudeOutput(r.text, opts.lang, r.structuredOutput);
     if (parsed.summary) return { summary: parsed.summary, metrics };
     // Parser returned nothing — keep the metrics (the CLI call still cost us)
     // but use the local fallback summary.

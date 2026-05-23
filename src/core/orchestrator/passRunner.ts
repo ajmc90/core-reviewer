@@ -6,6 +6,7 @@ import { ReviewPausedError } from './errors';
 import { report, checkCancel } from './helpers';
 import { PassMetrics } from './metrics';
 import { emitTelemetry, ReviewMetricsAccumulator } from './telemetry';
+import { FindingLedger } from './ledger';
 
 export interface PlannedPassResult {
   findings: Finding[];
@@ -181,17 +182,61 @@ export async function runPlannedPass(
     if (findings.length < rawFindings.length) {
       deps.log(`[${step.pass}] intra-pass dedupe: ${rawFindings.length} → ${findings.length}`);
     }
+    // resolve extendsFinding (shortId from the ledger) → relatedTo
+    // (real id) BEFORE linking the legacy "Related: " prefix. Explicit beats
+    // implicit: if the model declared the extension via shortId, we never
+    // run the proximity-based fallback for that finding.
+    const ledger = deps.ledger as FindingLedger | undefined;
+    if (ledger) resolveExtendsFinding(findings, ledger, deps.log, step.pass);
     // Link any "Related: ..." titles back to existing findings BEFORE appending.
     linkRelatedFindings(findings, state.findings);
     if (step.replaceAll && findings.length > 0) {
       state.findings.splice(0, state.findings.length, ...findings);
+      if (ledger) ledger.rebuild(state.findings);
     } else {
       state.findings.push(...findings);
+      if (ledger) for (const f of findings) ledger.register(f);
     }
+    // persist ledger snapshot so resume can restore the same shortIds.
+    if (ledger) state.ledgerSnapshot = ledger.snapshot();
     const replaceAll = !!step.replaceAll;
     for (const f of findings) {
       deps.events?.emit({ kind: 'findingAdded', finding: f, replaceAll, at: Date.now() });
+      if (f.extendsFinding && f.relatedTo) {
+        deps.events?.emit({
+          kind: 'findingExtends',
+          childId: f.id,
+          parentId: f.relatedTo,
+          relationship: f.relationship ?? 'extends',
+          at: Date.now(),
+        });
+      }
     }
     return { findingCount: findings.length, metrics };
   });
+}
+
+/**
+ * For every new finding whose extendsFinding points at a shortId in
+ * the ledger, resolve to the real id and set relatedTo. If the shortId is
+ * unknown (model hallucinated), drop extendsFinding silently — we log it
+ * but don't fail the pass; the finding stands on its own.
+ */
+function resolveExtendsFinding(
+  findings: Finding[],
+  ledger: FindingLedger,
+  log: (msg: string) => void,
+  pass: PassName,
+): void {
+  for (const f of findings) {
+    if (!f.extendsFinding) continue;
+    const realId = ledger.resolveRealId(f.extendsFinding);
+    if (realId) {
+      f.relatedTo = realId;
+    } else {
+      log(`[${pass}] extendsFinding="${f.extendsFinding}" did not match any ledger entry; ignoring`);
+      delete f.extendsFinding;
+      delete f.relationship;
+    }
+  }
 }

@@ -26,7 +26,7 @@ export async function runExplorePass(
   log(`[explore] prompt = ${prompt.length} chars (${Math.round(prompt.length / 1024)} KB)`);
   const r = await runCli(deps, prompt, 'explore');
   log(`[explore] response = ${r.text.length} chars (${Math.round(r.text.length / 1024)} KB)`);
-  const parsed = parseClaudeOutput(r.text, state.opts.lang);
+  const parsed = parseClaudeOutput(r.text, state.opts.lang, r.structuredOutput);
   tagPass(parsed.findings, 'explore');
   return {
     findings: parsed.findings,

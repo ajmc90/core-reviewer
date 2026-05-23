@@ -22,7 +22,7 @@ export function createSession(): SessionState {
 /**
  * Controls how broadly a single session is reused across passes.
  *
- * - 'all'          — legacy: one session for every prompt-only pass + one for
+ * - 'all'          — one session for every prompt-only pass + one for
  *                    the structural pass. Maximum cache sharing, but the
  *                    transcript grows unbounded so effective input tokens
  *                    counted per pass scale ~O(n²) with the number of passes.

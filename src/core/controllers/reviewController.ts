@@ -10,6 +10,7 @@ import { Finding, PartialReviewState, PassConfig, ReviewOptions } from '../../ty
 import { getLang } from '../../i18n';
 import { ExtensionRuntime } from '../events/extensionContext';
 import { loadPartial, savePartial } from '../stores/partialState';
+import { OPTIMIZATION_PRESETS, OptimizationPresets, presetToFlag } from '../orchestrator/optimizationPresets';
 
 function buildOrchestrator(
   rt: ExtensionRuntime,
@@ -19,14 +20,27 @@ function buildOrchestrator(
   extra: { resumeFrom?: PartialReviewState | null; restrictToPasses?: PassName[]; opts?: ReviewOptions } = {},
 ): ReviewOrchestrator {
   const cfg = vscode.workspace.getConfiguration('claudeReviewer');
-  const useSessionReuse = cfg.get<boolean>('useSessionReuse', true);
-  // sessionReuseScope is honored only when the master switch is on. We coerce
-  // an unknown value back to the default to avoid weird CLI behavior if a user
-  // typed something unexpected.
+  // sessionReuseScope is the only session knob now. Coerce unknown values
+  // back to the default to avoid weird CLI behavior if a user typed
+  // something unexpected. 'off' disables session sharing entirely.
   const rawScope = cfg.get<string>('sessionReuseScope', 'within-phase');
-  const sessionReuseScope: SessionReuseScope =
+  const effectiveScope: SessionReuseScope =
     rawScope === 'all' || rawScope === 'within-phase' || rawScope === 'off' ? rawScope : 'within-phase';
-  const effectiveScope: SessionReuseScope = useSessionReuse ? sessionReuseScope : 'off';
+
+  // claudeReviewer.optimizations is the single knob most users should
+  // ever touch. It expands to the individual flag values below unless
+  // set to 'custom', in which case each flag is read individually.
+  //   recommended  → all optimizations on (the default)
+  //   conservative → anti-duplication + critique focused, but serial specialists
+  //   custom       → read each claudeReviewer.* flag individually
+  const preset = cfg.get<string>('optimizations', 'recommended');
+  const isPreset = (name: string) => preset === name;
+  const presetOn = (name: keyof OptimizationPresets): boolean => {
+    if (isPreset('custom')) return cfg.get<boolean>(presetToFlag[name], OPTIMIZATION_PRESETS.recommended[name]);
+    const p = (OPTIMIZATION_PRESETS as Record<string, OptimizationPresets>)[preset];
+    if (!p) return OPTIMIZATION_PRESETS.recommended[name];
+    return p[name];
+  };
   const sampleStore = new SampleStore(rt.ctx);
   return new ReviewOrchestrator({
     git: new GitService(root),
@@ -52,6 +66,22 @@ function buildOrchestrator(
     contextFiles: cfg.get<string[]>('contextFiles', []),
     maxDiffBytes: cfg.get<number>('maxDiffBytes', 1500000),
     developerDiagnostics: cfg.get<boolean>('developerDiagnostics', false),
+    // The individual pipeline flags are routed through the `optimizations`
+    // preset (recommended/conservative/custom). When the user picks
+    // 'custom' the controller falls back to reading each individual flag.
+    // Otherwise the preset dictates.
+    useFindingLedger: presetOn('useFindingLedger'),
+    critiqueFocusedDiff: presetOn('critiqueFocusedDiff'),
+    gapsConditionalChecklist: presetOn('gapsConditionalChecklist'),
+    useJsonSchema: presetOn('useJsonSchema'),
+    cacheFriendlySystemPrompt: presetOn('cacheFriendlySystemPrompt'),
+    strippedDiffByScope: presetOn('strippedDiffByScope'),
+    parallelSpecialists: presetOn('parallelSpecialists'),
+    parallelSpecialistsConcurrency: cfg.get<number>('parallelSpecialistsConcurrency', 4),
+    embedSummaryInCritique: presetOn('embedSummaryInCritique'),
+    embedGapsInCritique: presetOn('embedGapsInCritique'),
+    embedAlternativesInCritique: presetOn('embedAlternativesInCritique'),
+    useExploreSubagent: presetOn('useExploreSubagent'),
     // One sessions bundle per orchestrator instance (= per review). When the
     // master switch is off OR scope='off', we still create a bundle with
     // scope='off' so the CLI wrappers can route through the same getSessionForPass
@@ -88,7 +118,9 @@ function buildOrchestrator(
             filesChanged: summary.filesChanged ?? 0,
             passes: summary.passesRun as PassName[],
             depth: reviewOpts.depth,
-            useSessionReuse,
+            // Sessions are derived from the scope setting. Anything other
+            // than 'off' counts as reuse for the estimator's purposes.
+            useSessionReuse: effectiveScope !== 'off',
             estimatedFindingsCount: 0,
             actualFindingsCount: summary.actualFindingsCount,
             totalTokens: summary.totalTokens,

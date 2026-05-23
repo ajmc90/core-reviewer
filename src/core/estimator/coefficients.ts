@@ -68,7 +68,7 @@ export const BASE_PROMPT_TOKENS: Partial<Record<PassName, number>> = {
 export const BASE_OUTPUT_TOKENS: Partial<Record<PassName, number>> = {
   structural: 1800,
   explore: 2500,       // varies hugely run-to-run — use median
-  security: 200,       // often returns findings:[] post-PR-2a
+  security: 200,       // often returns findings:[] post-a
   performance: 1100,
   accessibility: 1500,
   tests: 1300,

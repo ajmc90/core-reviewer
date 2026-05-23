@@ -93,6 +93,11 @@ export const MESSAGE_ROUTER = `
       requestStaleness();
     } else if (m.type === 'estimate'){
       applyEstimate(m); renderRightPaneState();
+    } else if (m.type === 'recomputeEstimate'){
+      // Host nudges us after wiping calibration samples so the cost pill's
+      // sampleCounts and confidence badge reflect reality instead of the
+      // stale snapshot we cached from the previous estimate response.
+      if (typeof requestEstimate === 'function') requestEstimate();
     } else if (m.type === 'settings'){
       applySettings(m); renderRightPaneState();
     } else if (m.type === 'settingUpdated'){

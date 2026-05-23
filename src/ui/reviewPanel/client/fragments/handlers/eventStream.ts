@@ -311,6 +311,17 @@ export const EVENT_STREAM = `
       appendLive('info', tMsg('phase.'+e.phase), 'phase');
     } else if (e.kind === 'log'){
       appendLive(e.level, e.message);
+    } else if (e.kind === 'critiqueAlert'){
+      // surface a sticky warning when critique was unusually aggressive
+      // or its parse degraded. The accompanying 'log' event already wrote the
+      // human-readable message above; we just elevate visibility by tagging
+      // the log entry as warn (matches the existing styling).
+      if (e.severity === 'high-drop-rate' && e.dropped != null && e.total != null){
+        var pct = Math.round((e.dropped / e.total) * 100);
+        appendLive('warn', 'Critique drop-rate alert: ' + e.dropped + '/' + e.total + ' findings dropped (' + pct + '%). Open the "Revised" tab to audit.', 'critique-alert');
+      } else if (e.severity === 'parse-degraded'){
+        appendLive('warn', 'Critique parser fell back to text mode (schema validation failed). Decisions still applied via the text parser.', 'critique-alert');
+      }
     } else if (e.kind === 'done'){
       flushAllPending();
       setVerdict(e.verdict);

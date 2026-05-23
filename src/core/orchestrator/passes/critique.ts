@@ -1,11 +1,13 @@
-import { Finding, PartialReviewState } from '../../../types';
+import { Finding, PartialReviewState, ReviewSummary } from '../../../types';
 import { buildCritiquePrompt } from '../../../claude/prompts';
 import { OrchestratorDeps } from '../types';
-import { stripIdForPrompt } from '../helpers';
+import { stripIdForPrompt, stripFindingForCritique } from '../helpers';
 import { runCli } from '../cli';
 import { parseCritiqueOutput, normalizeCritiqueFinding } from '../../../claude/critiqueParser';
 import { PassName } from '../../events';
 import { PassMetrics, metricsFromCliResult } from '../metrics';
+import { FindingLedger } from '../ledger';
+import { buildGapsChecklist } from '../../../claude/prompts/specialists/gaps-checklist';
 
 /**
  * Critique result: the full updated finding set, ready to replace state.findings.
@@ -20,7 +22,98 @@ import { PassMetrics, metricsFromCliResult } from '../metrics';
 export interface CritiqueResult {
   findings: Finding[];
   counts: { kept: number; revised: number; dropped: number; merged: number; newFindings: number };
+  /**
+   * if the model was asked to also emit a summary (deps.embedSummaryInCritique
+   * + state.opts.passes.critique), and it did, this carries it. The orchestrator
+   * skips the dedicated summary pass when this is present.
+   */
+  summary?: ReviewSummary;
   metrics: PassMetrics;
+}
+
+/**
+ * Build a critique-specific diff that contains only the hunks of the
+ * files referenced by findings, padded ±20 lines. Critique needs to verify
+ * each finding's evidence against the actual code; it does NOT need to
+ * re-read every changed file. For small diffs (≤12KB) the indirection
+ * costs more than it saves, so we return rawDiff unchanged.
+ *
+ * The implementation does line-window extraction rather than re-running git
+ * diff: we already have the parsed per-file hunks on state.changedFiles
+ * and the rawDiff text. Re-emitting that as unified-diff per file keeps
+ * the format identical to what other passes see; critique just sees fewer
+ * hunks.
+ */
+const FOCUSED_DIFF_BYPASS_THRESHOLD = 12000;
+const FOCUSED_DIFF_PAD_LINES = 20;
+
+export function buildFocusedDiffForCritique(state: PartialReviewState): string {
+  if (state.rawDiff.length <= FOCUSED_DIFF_BYPASS_THRESHOLD) return state.rawDiff;
+  if (state.findings.length === 0) return state.rawDiff;
+
+  // file → array of [startLine, endLine] padded windows we want from that file
+  const targets = new Map<string, Array<[number, number]>>();
+  for (const f of state.findings) {
+    const arr = targets.get(f.file) ?? [];
+    arr.push([
+      Math.max(1, f.range.startLine - FOCUSED_DIFF_PAD_LINES),
+      f.range.endLine + FOCUSED_DIFF_PAD_LINES,
+    ]);
+    targets.set(f.file, arr);
+  }
+  // Merge overlapping windows per file
+  for (const [file, ranges] of targets) {
+    ranges.sort((a, b) => a[0] - b[0]);
+    const merged: Array<[number, number]> = [];
+    for (const r of ranges) {
+      const last = merged[merged.length - 1];
+      if (last && r[0] <= last[1] + 1) last[1] = Math.max(last[1], r[1]);
+      else merged.push([r[0], r[1]]);
+    }
+    targets.set(file, merged);
+  }
+
+  // Re-emit the per-file diff using state.changedFiles (already parsed) so we
+  // pick exactly the hunks that overlap any target window.
+  const out: string[] = [];
+  let included = 0;
+  let omitted = 0;
+  for (const cf of state.changedFiles) {
+    const windows = targets.get(cf.path);
+    if (!windows) {
+      omitted++;
+      continue;
+    }
+    const matching = cf.hunks.filter((h) => {
+      const hStart = h.newStart;
+      const hEnd = h.newStart + Math.max(h.newLines - 1, 0);
+      return windows.some(([ws, we]) => hStart <= we && hEnd >= ws);
+    });
+    if (matching.length === 0) {
+      omitted++;
+      continue;
+    }
+    included++;
+    out.push(`diff --git a/${cf.path} b/${cf.path}`);
+    out.push(`--- a/${cf.path}`);
+    out.push(`+++ b/${cf.path}`);
+    for (const h of matching) {
+      out.push(`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@ ${h.header}`);
+      for (const line of h.lines) out.push(line);
+    }
+  }
+  if (out.length === 0) {
+    // Fallback: pathological case where no hunks matched windows. Better to
+    // ship rawDiff than nothing — critique can't verify evidence against an
+    // empty diff.
+    return state.rawDiff;
+  }
+  // Append a footer the prompt can reference when it skips out-of-window files.
+  if (omitted > 0) {
+    out.push('');
+    out.push(`(${omitted} additional changed file(s) omitted: no findings anchored to them.)`);
+  }
+  return out.join('\n');
 }
 
 /**
@@ -40,21 +133,67 @@ export async function runCritiquePass(
   const lang = state.opts.lang;
 
   // ── 1. Tag prior findings with short ids for the prompt ─────────
+  // +prefer ledger shortIds so they match what specialists saw;
+  // this keeps "extendsFinding": "f3" stable end-to-end. Falls back to
+  // index-based ids when the ledger isn't populated (no findings yet, or
+  // useFindingLedger flag is off — though by the time critique runs we
+  // should always have entries if any specialist produced findings).
+  const ledger = deps.ledger as FindingLedger | undefined;
   const shortToReal = new Map<string, string>();
   const realToShort = new Map<string, string>();
+  // stripFindingForCritique drops 4-6 fields per finding (questions,
+  // alternatives, relatedFiles, suggestedFix, translations). On reviews
+  // with many suggestedFix-heavy findings this saves 20-40 KB per call —
+  // bigger than the diff itself in some cases.
+  const useFocusedDiff = deps.critiqueFocusedDiff === true;
   const prompted = state.findings.map((f, i) => {
-    const short = `f${i + 1}`;
+    let short = ledger?.resolveShortId(f.id);
+    if (!short) short = `f${i + 1}`;
     shortToReal.set(short, f.id);
     realToShort.set(f.id, short);
-    return { id: short, ...stripIdForPrompt(f) };
+    return { id: short, ...(useFocusedDiff ? stripFindingForCritique(f) : stripIdForPrompt(f)) };
   });
 
   // ── 2. Call the CLI ─────────────────────────────────────────────
+  // focused diff when enabled — hunks ±20 lines around findings.
+  // Bypassed transparently when state.rawDiff is small (<12KB) since the
+  // indirection would cost more than it saves.
+  const critiqueDiff = useFocusedDiff
+    ? buildFocusedDiffForCritique(state)
+    : state.enrichedDiff;
+  if (useFocusedDiff && critiqueDiff !== state.enrichedDiff) {
+    const beforeKb = Math.round(state.enrichedDiff.length / 1024);
+    const afterKb = Math.round(critiqueDiff.length / 1024);
+    deps.log(`[critique] focused-diff: ${beforeKb}KB enrichedDiff → ${afterKb}KB focused (${Math.round((1 - critiqueDiff.length / state.enrichedDiff.length) * 100)}% reduction)`);
+  }
+  // embedding gaps/permute is gated by depth — fast/balanced
+  // can't afford the extra reasoning load inside one critique call.
+  const isDeep = state.opts.depth === 'deep' || state.opts.depth === 'obsessive';
+  const embedGaps = isDeep && deps.embedGapsInCritique === true && state.opts.passes.gaps;
+  const embedAlternatives = isDeep && deps.embedAlternativesInCritique === true && state.opts.passes.permute;
+
+  //  + pre-render the conditional gaps checklist so embedded
+  // gaps gets the same domain filtering as the standalone gaps pass.
+  let gapsChecklist: string | undefined;
+  if (embedGaps && deps.gapsConditionalChecklist === true) {
+    gapsChecklist = buildGapsChecklist({
+      excludeSecurity: state.opts.passes.security,
+      excludeAccessibility: state.opts.passes.accessibility,
+      excludeTests: state.opts.passes.tests,
+      excludePerformance: state.opts.passes.performance,
+    });
+  }
+
   const prompt = buildCritiquePrompt({
     ctx: state.ctx,
     depth: state.opts.depth,
     priorFindingsJson: JSON.stringify(prompted),
-    diff: state.enrichedDiff,
+    diff: critiqueDiff,
+    focusedDiff: useFocusedDiff && critiqueDiff !== state.enrichedDiff,
+    embedSummary: deps.embedSummaryInCritique === true,
+    embedGaps,
+    embedAlternatives,
+    gapsChecklist,
     lang,
   });
   log(`[${passKey}] prompt = ${prompt.length} chars (${Math.round(prompt.length / 1024)} KB)`);
@@ -63,7 +202,7 @@ export async function runCritiquePass(
   const metrics = metricsFromCliResult(r, prompt.length);
 
   // ── 3. Parse ────────────────────────────────────────────────────
-  const parsed = parseCritiqueOutput(r.text);
+  const parsed = parseCritiqueOutput(r.text, r.structuredOutput);
   if (parsed.decisions.length === 0 && parsed.newFindings.length === 0 && r.text.length > 0) {
     const preview = r.text.trim().slice(0, 600).replace(/\s+/g, ' ');
     log(`[${passKey}] parsed 0 decisions and 0 new findings. Response preview: ${preview}${r.text.length > 600 ? '…' : ''}`);
@@ -192,7 +331,45 @@ export async function runCritiquePass(
   // ── 7. Append new findings ──────────────────────────────────────
   updated.push(...newFindings);
 
-  return { findings: updated, counts, metrics };
+  // ── 8. drop-rate guardrail ────────────────────────────────
+  // When critique drops more than 60% of prior findings the user almost
+  // always wants to know — sometimes critique is justifiably ruthless,
+  // but more often it's a sign of a model glitch (prompt confusion,
+  // truncated response, etc.). Emit a critiqueAlert event so the panel
+  // can surface a sub-banner; the user can then audit via the Revised
+  // tab and Restore individual findings.
+  const totalPrior = state.findings.length;
+  if (totalPrior > 0 && counts.dropped / totalPrior > 0.6) {
+    const pct = Math.round((counts.dropped / totalPrior) * 100);
+    log(`[${passKey}] high-drop-rate alert: dropped ${counts.dropped}/${totalPrior} (${pct}%)`);
+    events?.emit({
+      kind: 'log',
+      level: 'warn',
+      message: `Critique was unusually aggressive (dropped ${counts.dropped}/${totalPrior} findings = ${pct}%). Review the Revised tab carefully — restore any drops you disagree with.`,
+      at: Date.now(),
+    });
+    events?.emit({
+      kind: 'critiqueAlert',
+      severity: 'high-drop-rate',
+      dropped: counts.dropped,
+      total: totalPrior,
+      at: Date.now(),
+    });
+  }
+
+  // detect findings the model forgot to emit a decision for. The
+  // prompt promises "treated as drop" but the code path above defaults
+  // those to keep (safer). Surface the gap so users can investigate.
+  const decidedIds = new Set(parsed.decisions.map((d) => d.id));
+  const missingIds = state.findings
+    .map((f) => realToShort.get(f.id))
+    .filter((short): short is string => Boolean(short))
+    .filter((id) => !decidedIds.has(id));
+  if (missingIds.length > 0) {
+    log(`[${passKey}] ${missingIds.length} prior findings had no explicit decision; treating as keep`);
+  }
+
+  return { findings: updated, counts, summary: parsed.summary, metrics };
 }
 
 function makeRealId(seed: number): string {

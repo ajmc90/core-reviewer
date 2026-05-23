@@ -3,6 +3,15 @@ import { buildGapsPrompt, buildPermutePrompt, toFindingIndex } from '../../../cl
 import { OrchestratorDeps } from '../types';
 import { PlannedPass } from '../passRunner';
 import { runFocusedPass } from './runFocused';
+import { FindingLedger } from '../ledger';
+
+/** see passes/specialists.ts:priorFindingsSource for rationale. */
+function priorFindingsSource(deps: OrchestratorDeps, state: PartialReviewState) {
+  const ledger = deps.ledger as FindingLedger | undefined;
+  const useLedger = deps.useFindingLedger === true;
+  if (useLedger && ledger && ledger.size() > 0) return ledger;
+  return toFindingIndex(state.findings);
+}
 
 export function buildCompletenessPasses(deps: OrchestratorDeps, state: PartialReviewState): PlannedPass[] {
   return [
@@ -28,7 +37,17 @@ export function buildCompletenessPasses(deps: OrchestratorDeps, state: PartialRe
               conventions: state.conventions,
               changedFiles: state.changedFiles,
               changeMap: state.changeMap,
-              priorFindings: toFindingIndex(state.findings),
+              priorFindings: priorFindingsSource(deps, state),
+              // condition the checklist on which specialists are active so
+              // gaps doesn't compete with them on the same domain. Gated by
+              // deps.gapsConditionalChecklist — when off, gaps gets the
+              // historical full checklist (no behavior change).
+              enabledSpecialists: deps.gapsConditionalChecklist === true ? {
+                excludeSecurity: state.opts.passes.security,
+                excludeAccessibility: state.opts.passes.accessibility,
+                excludeTests: state.opts.passes.tests,
+                excludePerformance: state.opts.passes.performance,
+              } : undefined,
               lang: state.opts.lang,
             }),
           'gaps',

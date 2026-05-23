@@ -68,6 +68,9 @@ export const COST_PILL = `
         filesChanged: msg.filesChanged,
         linesAdded: msg.linesAdded,
         linesRemoved: msg.linesRemoved,
+        // Sample counts let the breakdown footer show how much calibration
+        // data is backing the prediction, and offer a reset entry point.
+        sampleCounts: msg.sampleCounts || { workspace: 0, global: 0 },
       };
     }
     renderCostPill();
@@ -144,6 +147,51 @@ export const COST_PILL = `
     pill.title = tMsg('cost.tooltipShow');
   }
 
+  // Build the calibration footer markup for the breakdown popover. Two
+  // states:
+  //   - No samples yet → explanatory copy only (no reset button — there
+  //     is nothing to reset).
+  //   - Samples present → count + 'Reset calibration data…' link that
+  //     opens the host-side QuickPick.
+  // Kept as a string-returning helper so the popover stays one .innerHTML
+  // assignment (consistent with the other fragments in this file).
+  function renderCalibrationFooter(est){
+    const counts = (est && est.sampleCounts) || { workspace: 0, global: 0 };
+    const ws = counts.workspace || 0;
+    const gl = counts.global || 0;
+    // Don't sum ws + gl — every workspace sample is also mirrored to global,
+    // so the sum overcounts by exactly ws. The honest figure for "how much
+    // calibration data is backing this prediction" is the max of the two:
+    // the workspace bucket holds this repo's runs, and global has those
+    // plus runs from other repos (only used as fallback when ws < 5).
+    const total = Math.max(ws, gl);
+    if (total <= 0){
+      return '' +
+        '<div class="cost-breakdown__calib cost-breakdown__calib--cold">' +
+          '<div class="cost-breakdown__calib-msg">' +
+            esc(tMsg('cost.calibrationFooterCold')) +
+          '</div>' +
+        '</div>';
+    }
+    // Split-aware copy: which pool the estimator is actually using right
+    // now depends on whether workspace has ≥5 samples. We show whichever
+    // pool dominates the prediction so the user understands what "Reset"
+    // would actually undo.
+    const usingWorkspace = ws >= 5;
+    const msgKey = usingWorkspace ? 'cost.calibrationFooterWorkspace' : 'cost.calibrationFooterGlobal';
+    return '' +
+      '<div class="cost-breakdown__calib">' +
+        '<div class="cost-breakdown__calib-msg">' +
+          esc(tMsg(msgKey, { workspace: String(ws), global: String(gl) })) +
+        '</div>' +
+        '<button type="button" class="cost-breakdown__calib-reset" ' +
+                'aria-label="' + escAttr(tMsg('cost.calibrationResetAria')) + '">' +
+          '<span class="cost-breakdown__calib-reset-icon" aria-hidden="true">↺</span>' +
+          '<span>' + esc(tMsg('cost.calibrationReset')) + '</span>' +
+        '</button>' +
+      '</div>';
+  }
+
   // ── Breakdown popover ────────────────────────────────────────
   function toggleCostBreakdown(){
     const existing = document.getElementById('cost-breakdown');
@@ -218,7 +266,13 @@ export const COST_PILL = `
       '<div class="cost-breakdown__range">' +
         esc(tMsg('cost.range', { low: fmtTokens(est.lowTokens), high: fmtTokens(est.highTokens), worst: fmtTokens(est.worstCaseTokens) })) +
       '</div>' +
-      (factors ? '<ul class="cost-breakdown__factors">'+factors+'</ul>' : '');
+      (factors ? '<ul class="cost-breakdown__factors">'+factors+'</ul>' : '') +
+      // ─── Calibration footer ─────────────────────────────────
+      // Surfaces how many past samples the estimator is using so the user
+      // understands the 'calibrated' / 'partial' badge concretely, and
+      // gives them a one-click path to reset that data if it's wrong.
+      // Hidden while a review is running (popover wouldn't be open anyway).
+      renderCalibrationFooter(est);
     pill.parentElement.appendChild(pop);
     // Auto-position: prefer to open in the direction that has more room.
     // Default CSS opens upward; switch to downward when there's >300px below
@@ -239,6 +293,17 @@ export const COST_PILL = `
       }
     });
     pop.querySelector('.cost-breakdown__close').addEventListener('click', () => pop.remove());
+    // Reset-calibration link inside the footer. Closes the popover before
+    // firing so the modal confirm dialog isn't covered by it.
+    const resetLink = pop.querySelector('.cost-breakdown__calib-reset');
+    if (resetLink){
+      resetLink.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        pop.remove();
+        vscode.postMessage({ type: 'resetCalibration' });
+      });
+    }
     // Click outside closes.
     setTimeout(() => {
       const onDocClick = (ev) => {

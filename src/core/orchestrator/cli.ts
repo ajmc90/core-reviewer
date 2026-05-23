@@ -2,6 +2,8 @@ import { CliResult } from '../../claude/cliClient';
 import { PassName } from '../events';
 import { OrchestratorDeps } from './types';
 import { SessionState, getSessionForPass, markSessionInitialized, resetSession } from './sessionManager';
+import { schemaForPass } from '../../claude/schemas';
+import { STABLE_SYSTEM_PROMPT_SUFFIX } from '../../claude/prompts/system';
 
 /**
  * Wrappers around the raw CLI client that add per-pass instrumentation: text
@@ -71,6 +73,16 @@ async function invokeCli(
   isRetry: boolean,
 ): Promise<CliResult> {
   const events = deps.events;
+  // pick the schema for this pass if the user opted into structured
+  // outputs. consolidation has no schema (no CLI call); other unknown pass
+  // names degrade to text mode safely.
+  const jsonSchema = deps.useJsonSchema === true ? schemaForPass(pass) : undefined;
+  // when the cache-friendly system prompt flag is on, append the
+  // stable suffix (role + style rules) to the CLI's system prompt and
+  // strip dynamic sections (working-dir/env/memory) so the cache key
+  // doesn't depend on per-machine state. The variable preamble (project
+  // ctx + depth) stays in the user prompt where it belongs.
+  const useCacheFriendly = deps.cacheFriendlySystemPrompt === true;
   const r = await deps.cli.run(prompt, {
     cwd: deps.workspaceRoot,
     model: deps.model,
@@ -78,6 +90,9 @@ async function invokeCli(
     allowedTools,
     sessionId: session?.sessionId,
     resume: session ? session.initialized : false,
+    jsonSchema,
+    appendSystemPrompt: useCacheFriendly ? STABLE_SYSTEM_PROMPT_SUFFIX : undefined,
+    excludeDynamicSystemPromptSections: useCacheFriendly,
     onStderr: (s) => {
       deps.log(`[claude:${pass}:stderr] ${s.trim()}`);
       events?.emit({ kind: 'log', level: 'warn', message: s.trim(), at: Date.now() });
@@ -98,6 +113,17 @@ async function invokeCli(
   const sessionHint = session ? ` session=${session.sessionId.slice(0, 8)}${session.initialized ? ':resume' : ':init'}` : ' session=none';
   const toolsHint = allowedTools && allowedTools.length > 0 ? ` tools=${allowedTools.join(',')}` : '';
   const retryHint = isRetry ? ' [retried after resume failure]' : '';
-  deps.log(`[claude:${pass}] ${r.text.length} chars in ${r.durationMs}ms ${inHint}${sessionHint}${toolsHint}${retryHint}`);
+  // surface whether the parser will use validated structured_output
+  // or fall back to text. Useful when debugging schema mismatch (validation
+  // failed → CLI returned text) vs success (validation passed → object).
+  const schemaHint = jsonSchema
+    ? (r.structuredOutput !== undefined ? ' schema=ok' : ' schema=requested-but-absent')
+    : '';
+  // feed the accumulator so we can derive schemaSuccessRate at end-of-run.
+  if (jsonSchema && deps.metricsAccumulator) {
+    const acc = deps.metricsAccumulator as { recordSchemaAttempt?: (s: boolean) => void };
+    acc.recordSchemaAttempt?.(r.structuredOutput !== undefined);
+  }
+  deps.log(`[claude:${pass}] ${r.text.length} chars in ${r.durationMs}ms ${inHint}${sessionHint}${toolsHint}${retryHint}${schemaHint}`);
   return r;
 }

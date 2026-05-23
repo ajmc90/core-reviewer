@@ -11,6 +11,7 @@ import { PartialReviewState, ReviewOptions } from '../../types';
 import { PassName } from '../events';
 import { OrchestratorDeps } from './types';
 import { summarizeOversizedDiff } from './diffSummarizer';
+import { FindingLedger } from './ledger';
 
 export function buildEnrichedDiff(loadedFiles: FileContextEntry[], rawDiff: string): string {
   const contextSection = buildContextSection(loadedFiles);
@@ -113,6 +114,11 @@ export async function bootstrapState(
   const enrichedDiff = buildEnrichedDiff(loadedFiles, rawDiff);
   log(`Enriched prompt context: ${loadedFiles.length} files, ${enrichedDiff.length} total chars.`);
 
+  // empty ledger for a fresh run. Each pass registers its findings
+  // via state.ledger.register() so the next pass receives stable shortIds
+  // in the antiDuplicationBlock.
+  deps.ledger = new FindingLedger();
+
   return {
     version: 1,
     opts,
@@ -131,6 +137,7 @@ export async function bootstrapState(
     findings: [],
     conditionalSkips: {},
     startedAt: Date.now(),
+    ledgerSnapshot: [],
   };
 }
 
@@ -139,6 +146,18 @@ export function hydrateForResume(
   prev: PartialReviewState,
 ): PartialReviewState {
   const { events, log } = deps;
+
+  // rebuild the ledger from the persisted snapshot so the model sees
+  // the same f1, f2, … sequence it saw in the original run. Older snapshots
+  // pre-date ledgerSnapshot — those rebuild from prev.findings so we still
+  // get stable shortIds for resume, just not necessarily the same numbering.
+  if (prev.ledgerSnapshot && prev.ledgerSnapshot.length > 0) {
+    deps.ledger = FindingLedger.fromSnapshot(prev.ledgerSnapshot);
+  } else {
+    const l = new FindingLedger();
+    for (const f of prev.findings) l.register(f);
+    deps.ledger = l;
+  }
   events?.emit({
     kind: 'context',
     languages: prev.ctx.language,
