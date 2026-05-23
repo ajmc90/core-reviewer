@@ -136,6 +136,15 @@ export interface Finding {
    *  tightens    — same issue but with stronger evidence or higher severity.
    */
   relationship?: 'extends' | 'contradicts' | 'tightens';
+  /**
+   * One-or-two-sentence explanation of WHY this finding links to the prior
+   * one — what new angle it adds, what it disagrees with, what evidence
+   * makes it tighter. Filled by the specialist alongside extendsFinding so
+   * the UI can show the user the rationale behind the relation instead of
+   * just the relation kind. May be absent on historical findings or when
+   * the model omitted it.
+   */
+  relationshipReason?: string;
   dismissed?: boolean;
   /**
    * When the finding matches a user-recorded dismiss rule, severity is

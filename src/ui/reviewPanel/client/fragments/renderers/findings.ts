@@ -489,8 +489,44 @@ export const FINDINGS = `
       const localized = tMsg(key);
       return localized && localized !== key ? localized : tMsg('related.tooltip');
     })();
+    // Resolve the parent finding so both the rich tooltip on the badge and
+    // the in-body "Related to" section can show its title + file:line. May
+    // be undefined when the parent has been filtered/dismissed; in that case
+    // we degrade to a tooltip without the target line and skip the in-body
+    // section entirely (the badge still links).
+    const relatedParent = f.relatedTo
+      ? state.findings.find(function(x){ return x && x.id === f.relatedTo; })
+      : null;
+    const relTipKindKey = 'related.tip.kindHeading.' + (f.relationship || 'extends');
+    const relTipKindHeading = (() => {
+      const k = tMsg(relTipKindKey);
+      return k && k !== relTipKindKey ? k : relBadgeTooltip;
+    })();
+    const relParentLoc = relatedParent && relatedParent.file
+      ? (relatedParent.file + ':' + relatedParent.range.startLine +
+          (relatedParent.range.endLine !== relatedParent.range.startLine ? '-' + relatedParent.range.endLine : ''))
+      : '';
+    const relParentTitle = relatedParent ? (pickField(relatedParent, 'title') || relatedParent.title || '') : '';
+    const relTipBody = (() => {
+      const parts = [];
+      parts.push('<span class="tip__title">' + esc(relTipKindHeading) + '</span>');
+      if (relParentTitle){
+        parts.push('<span class="tip__hint"><b>' + esc(tMsg('related.tip.targetLabel')) + ':</b> ' + esc(relParentTitle) + '</span>');
+      }
+      if (relParentLoc){
+        parts.push('<span class="tip__detail">' + esc(relParentLoc) + '</span>');
+      }
+      if (f.relationshipReason){
+        parts.push('<span class="tip__hint">' + escMd(f.relationshipReason) + '</span>');
+      }
+      parts.push('<span class="tip__detail">' + esc(tMsg('related.tip.hintJump')) + '</span>');
+      return parts.join('');
+    })();
     const relatedBadge = f.relatedTo
-      ? '<a class="related-badge" data-relationship="'+escAttr(f.relationship||'extends')+'" href="#" data-related="'+escAttr(f.relatedTo)+'" title="'+escAttr(relBadgeTooltip)+'" aria-label="'+escAttr(tMsg('related.jumpTitle'))+'">'+esc(relBadgeLabel)+'</a>'
+      ? '<a class="related-badge tip-host" data-relationship="'+escAttr(f.relationship||'extends')+'" href="#" data-related="'+escAttr(f.relatedTo)+'" aria-label="'+escAttr(tMsg('related.jumpTitle'))+'">'+
+          esc(relBadgeLabel)+
+          '<span class="tip tip--above tip--end" role="tooltip">'+relTipBody+'</span>'+
+        '</a>'
       : '';
     // Silenced findings get a badge that tells the user this is something
     // they previously dismissed — it came back, but Claude is honoring the
@@ -595,6 +631,37 @@ export const FINDINGS = `
       : '';
 
     const sections = [];
+    // "Related to" — shown at the very top of the body because it is context
+    // the user needs BEFORE reading Problem / Solution. Only renders when the
+    // parent finding is still in state (it may have been filtered or merged
+    // away, in which case the header badge still links but the body section
+    // is silent rather than showing a dangling reference).
+    if (f.relatedTo && relatedParent){
+      const relKindLabel = (() => {
+        const key = 'related.section.' + (f.relationship || 'extends');
+        const v = tMsg(key);
+        return v && v !== key ? v : tMsg('related.badge');
+      })();
+      const reasonHtml = f.relationshipReason
+        ? '<p class="related-section__reason"><b>'+esc(tMsg('related.section.reasonLabel'))+':</b> '+escMd(f.relationshipReason)+'</p>'
+        : '<p class="related-section__reason related-section__reason--missing">'+esc(tMsg('related.section.noReason'))+'</p>';
+      const parentSev = (relatedParent.severity || 'minor');
+      sections.push(
+        '<section class="fb-section fb-section--sub related-section" data-relationship="'+escAttr(f.relationship||'extends')+'">'+
+          '<h4 class="section-h section-h--sub">'+esc(tMsg('related.section.heading'))+'</h4>'+
+          '<div class="related-section__row">'+
+            '<span class="related-section__kind" data-relationship="'+escAttr(f.relationship||'extends')+'">'+esc(relKindLabel)+'</span>'+
+            '<a class="related-section__target" href="#" data-related="'+escAttr(f.relatedTo)+'" title="'+escAttr(tMsg('related.section.jump'))+'">'+
+              '<span class="sev sev--outline related-section__sev" data-sev="'+escAttr(parentSev)+'">'+esc(parentSev)+'</span>'+
+              '<span class="related-section__title">'+esc(relParentTitle || '')+'</span>'+
+              (relParentLoc ? '<span class="related-section__loc">'+esc(relParentLoc)+'</span>' : '')+
+              '<span class="related-section__jump" aria-hidden="true">↗</span>'+
+            '</a>'+
+          '</div>'+
+          reasonHtml+
+        '</section>'
+      );
+    }
     sections.push(
       '<section class="fb-section fb-section--lead">'+
         '<h4 class="section-h section-h--lead">'+esc(tMsg('card.problem'))+'</h4>'+

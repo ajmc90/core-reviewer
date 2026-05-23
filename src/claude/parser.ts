@@ -281,6 +281,14 @@ function normalizeFinding(f: any, idx: number, lang: Lang): Finding | null {
     // kind. "extends" is the most common, least surprising fallback.
     finding.relationship = 'extends';
   }
+  // relationshipReason is only meaningful when a link is declared. We trim
+  // and cap defensively; the schema already enforces maxLength but the
+  // parser also runs against legacy non-schema output where we cannot trust
+  // length. Dropping it when no link exists keeps stale fields out of the UI.
+  if (finding.extendsFinding && typeof f.relationshipReason === 'string') {
+    const reason = f.relationshipReason.trim();
+    if (reason) finding.relationshipReason = reason.slice(0, 320);
+  }
   return finding;
 }
 

@@ -62,6 +62,7 @@ export const FINDING_SCHEMA = {
     relatedFiles: { type: 'array', items: { type: 'string' } },
     extendsFinding: { type: 'string', pattern: '^f\\d+$' },
     relationship: { enum: RELATIONSHIP },
+    relationshipReason: { type: 'string', maxLength: 320 },
     suggestedFix: SUGGESTED_FIX_SCHEMA,
   },
   required: [

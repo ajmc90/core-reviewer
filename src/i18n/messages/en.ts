@@ -789,6 +789,22 @@ export const EN = {
     'related.relationship.extends.tooltip': 'Adds a new angle to an earlier finding without contradicting it. Click to jump.',
     'related.relationship.contradicts.tooltip': 'The reviewer disagrees with an earlier finding. Click to compare.',
     'related.relationship.tightens.tooltip': 'Same issue with stronger evidence or higher severity. Click to jump.',
+    // Rich tooltip + in-body section that explain WHY the badge is there.
+    // {target} is the parent finding's title; {reason} is the specialist's
+    // own one-line rationale. Headings are written so the link reads as a
+    // sentence ("Extends → <parent title>").
+    'related.section.heading': 'Related finding',
+    'related.section.extends': 'Extends',
+    'related.section.contradicts': 'Contradicts',
+    'related.section.tightens': 'Tightens',
+    'related.section.reasonLabel': 'Why',
+    'related.section.jump': 'Jump to finding',
+    'related.section.noReason': 'The specialist did not record a reason for this link.',
+    'related.tip.kindHeading.extends': 'Extends an earlier finding',
+    'related.tip.kindHeading.contradicts': 'Contradicts an earlier finding',
+    'related.tip.kindHeading.tightens': 'Tightens an earlier finding',
+    'related.tip.targetLabel': 'Target',
+    'related.tip.hintJump': 'Click to jump to the linked finding.',
 
     // ─── new timeline entries for consolidation pass ───
     'timeline.consolidation': 'Consolidation',

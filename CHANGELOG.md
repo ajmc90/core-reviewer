@@ -19,8 +19,11 @@ result of comparative dogfooding runs against a multi-layer branch
   short id like `f3`) and can declare new ones as extensions of, or
   contradictions to, what an earlier pass already surfaced. The UI
   renders the relationship as a colored badge (`Extends` /
-  `Contradicts` / `Tightens`). Replaces the brittle "Related:" title
-  prefix entirely.
+  `Contradicts` / `Tightens`), with a one-or-two-sentence
+  **rationale** the specialist writes alongside the link — shown in a
+  rich hover tooltip and as a dedicated *Related finding* block at
+  the top of the expanded card, with a one-click jump to the parent.
+  Replaces the brittle "Related:" title prefix entirely.
 - **Conditional Gaps checklist.** When a specialist owns a domain
   (Security, Accessibility, Tests, Performance), the Gaps pass drops
   the related checklist questions so it stops asking what another

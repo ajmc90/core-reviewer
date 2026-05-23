@@ -37,7 +37,7 @@ Every finding ships with:
 - **Alternatives considered** — trade-off analysis for non-trivial changes.
 - **Evidence quotes** — exact lines from the diff that support the finding.
 - **Suggested fix** — replacement code with a confidence badge.
-- **Related** — when a later pass refines a prior finding, the link is drawn.
+- **Related** — when a later pass extends, contradicts or tightens a prior finding, the link is drawn with the specialist's own rationale for *why*.
 - **Editor decorations** — gutter markers, end-of-line tags and rich hovers wired into the file.
 
 ## Self-critique audit trail
@@ -64,6 +64,8 @@ Specialists don't run in isolation. They share a **finding ledger** — a struct
 | **Extends** | "Same bug, my lens adds a new angle." Security adds exploitability to a perf finding, tests adds coverage to a security finding, etc. | `Extends` |
 | **Contradicts** | "I think the earlier finding is wrong." Surfaces as a flagged conflict for critique to resolve. | `Contradicts` |
 | **Tightens** | "Same bug, but sharper — different file:line, narrower scope." | `Tightens` |
+
+Each relation also carries a **rationale** — one or two sentences the specialist writes alongside the link, naming the specific new angle, disagreement, or evidence. The rationale shows up two ways in the UI: as the body of the rich tooltip when you hover the badge, and as a dedicated **Related finding** block at the top of the expanded card, with a one-click jump to the parent. Without it, the link would tell you *that* two findings are related but not *why* the specialist thought so.
 
 This is **structural dedupe** — critique respects these declarations and never auto-merges findings the model explicitly declared as distinct angles. On large reviews (>30 prior findings) the ledger renders scoped to the specialist's own files, with a footer pointing critique at the cross-file reconciliation work.
 

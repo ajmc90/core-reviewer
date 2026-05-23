@@ -74,9 +74,29 @@ export const BRANCH_PICKER = `
   }
 
   /**
+   * Center the list on the selected element. Used by the Locate button — an
+   * explicit user action, so we always reposition (unlike the defensive
+   * scrollSelectedIntoView which is a no-op when the element is already in
+   * view, to avoid disrupting passive reading scrolls).
+   */
+  function scrollSelectedToCenter(rootEl, el){
+    const target = el.offsetTop - (rootEl.clientHeight / 2) + (el.offsetHeight / 2);
+    const max = rootEl.scrollHeight - rootEl.clientHeight;
+    rootEl.scrollTop = Math.max(0, Math.min(max, target));
+  }
+
+  /**
    * "Locate" affordance — clears the search filter (so the selected branches
    * aren't filtered out) and centers each list on its selection. Useful when
    * the list has scrolled away after a long session.
+   *
+   * The rAF defer is load-bearing: renderBranchPicker() above replaces the
+   * list contents synchronously, but the inner renderBranchList runs its own
+   * "into view" pass that anchors the selection to the visible edge. If we
+   * call our centering immediately after, that pass has already moved the
+   * selection "into view" and our scrollTop write fights against it — and
+   * the user perceives "the button doesn't do anything" because the
+   * selection ends up at the edge instead of centered.
    */
   function locateSelectedBranches(){
     if (state.branchSearch){
@@ -85,16 +105,18 @@ export const BRANCH_PICKER = `
       if (input) input.value = '';
     }
     renderBranchPicker();
-    const baseList = $('#base-list');
-    const headList = $('#head-list');
-    if (baseList && state.selectedBase){
-      const sel = baseList.querySelector('.branch[aria-selected="true"]');
-      if (sel) scrollSelectedIntoView(baseList, sel);
-    }
-    if (headList && state.selectedHead){
-      const sel = headList.querySelector('.branch[aria-selected="true"]');
-      if (sel) scrollSelectedIntoView(headList, sel);
-    }
+    requestAnimationFrame(() => {
+      const baseList = $('#base-list');
+      const headList = $('#head-list');
+      if (baseList && state.selectedBase){
+        const sel = baseList.querySelector('.branch[aria-selected="true"]');
+        if (sel) scrollSelectedToCenter(baseList, sel);
+      }
+      if (headList && state.selectedHead){
+        const sel = headList.querySelector('.branch[aria-selected="true"]');
+        if (sel) scrollSelectedToCenter(headList, sel);
+      }
+    });
   }
   function pickBranch(role, name){
     if (role==='base') state.selectedBase = name; else state.selectedHead = name;

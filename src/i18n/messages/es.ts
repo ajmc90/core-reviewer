@@ -779,6 +779,21 @@ export const ES = {
     'related.relationship.extends.tooltip': 'Añade un ángulo nuevo a un hallazgo anterior sin contradecirlo. Clic para saltar.',
     'related.relationship.contradicts.tooltip': 'El revisor discrepa con un hallazgo anterior. Clic para comparar.',
     'related.relationship.tightens.tooltip': 'Mismo problema con evidencia más fuerte o severidad mayor. Clic para saltar.',
+    // Tooltip enriquecido + sección "Relacionado con" dentro del card que
+    // explican POR QUÉ existe el badge. {target} = título del hallazgo padre;
+    // {reason} = la razón redactada por el specialist.
+    'related.section.heading': 'Hallazgo relacionado',
+    'related.section.extends': 'Extiende',
+    'related.section.contradicts': 'Contradice',
+    'related.section.tightens': 'Refuerza',
+    'related.section.reasonLabel': 'Por qué',
+    'related.section.jump': 'Ir al hallazgo',
+    'related.section.noReason': 'El specialist no registró una razón para este vínculo.',
+    'related.tip.kindHeading.extends': 'Extiende un hallazgo anterior',
+    'related.tip.kindHeading.contradicts': 'Contradice un hallazgo anterior',
+    'related.tip.kindHeading.tightens': 'Refuerza un hallazgo anterior',
+    'related.tip.targetLabel': 'Vincula a',
+    'related.tip.hintJump': 'Clic para ir al hallazgo enlazado.',
 
     // ─── new timeline entries for consolidation pass ───
     'timeline.consolidation': 'Consolidación',

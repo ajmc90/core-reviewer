@@ -520,6 +520,17 @@ details p{ font-size: var(--t-xs); color: var(--fg-muted); line-height: 1.55 }
   min-width: 0;
   gap: 8px;
 }
+/* Bottom row holds severity counts + token chip + ago + delete. At narrow
+ * sidebar widths these four items can't all fit on one line — without
+ * wrap, the counts chip and the tokens chip visually overlapped (the
+ * tokens chip is white-space:nowrap and refused to shrink, while the
+ * counts container had min-width:0). Allowing the row to wrap keeps the
+ * chips legible; row-gap matches the existing 6px card_body gap so the
+ * wrapped second line sits at a natural rhythm. */
+.hist__row--bot{
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
 
 /* ── Branch chips ──────────────────────────────────────────────── */
 .hist__branches{
@@ -608,7 +619,7 @@ details p{ font-size: var(--t-xs); color: var(--fg-muted); line-height: 1.55 }
 /* ── Severity chips ────────────────────────────────────────────── */
 .hist__counts{
   display: inline-flex; align-items: center; gap: 5px;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
 }
 .hist__sev{
@@ -659,6 +670,7 @@ details p{ font-size: var(--t-xs); color: var(--fg-muted); line-height: 1.55 }
   background: color-mix(in srgb, var(--fg) 6%, transparent);
   white-space: nowrap;
   cursor: help;
+  flex-shrink: 0;
 }
 .hist__tokens-cache{
   color: color-mix(in srgb, var(--fg-muted) 70%, transparent);
