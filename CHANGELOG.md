@@ -5,6 +5,26 @@ All notable changes to **Claude Branch Reviewer** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] — 2026-05-27
+
+### Security
+
+- **Block arbitrary-executable risk in "Ask follow-up" terminal.** The
+  `claudeReviewer.claudeCliPath` setting used to be passed straight to
+  `vscode.createTerminal` as `shellPath`, so a workspace-level
+  `.vscode/settings.json` could repoint it at any binary and have it
+  spawn the next time the user clicked *Ask follow-up question* on a
+  finding. The terminal now opens with the user's default shell and
+  sends the CLI invocation as input, so the configured path is only
+  ever resolved as `argv[0]` — never as a shell executable.
+
+### Fixed
+
+- **Older Claude CLIs no longer break reviews.** Optional flags added in
+  recent CLI versions are now feature-detected via `--help` and only
+  appended when the local CLI advertises them, so users on older
+  versions stop hitting "unknown option" failures mid-review.
+
 ## [0.6.0] — 2026-05-23
 
 Major pipeline overhaul focused on three goals: catch more findings,

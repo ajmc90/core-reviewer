@@ -12,6 +12,19 @@ function stripFinding(f: Finding): any {
   return rest;
 }
 
+// Quote a single argv element for safe shell concatenation. POSIX: wrap in
+// single quotes and escape embedded single quotes. cmd.exe: wrap in double
+// quotes, double internal quotes, and prefix shell metacharacters with `^`.
+// Used when sending a fully-formed command line to an integrated terminal
+// whose underlying shell we don't control.
+function quoteArg(s: string, isWin: boolean): string {
+  if (isWin) {
+    const quoted = s.replace(/"/g, '""');
+    return '"' + quoted.replace(/([&|<>^%])/g, '^$1') + '"';
+  }
+  return "'" + s.replace(/'/g, "'\\''") + "'";
+}
+
 export function registerFindingCommands(rt: ExtensionRuntime): vscode.Disposable[] {
   return [
     vscode.commands.registerCommand('claudeReviewer.openPath', async (relPath: string) => {
@@ -248,17 +261,22 @@ export function registerFindingCommands(rt: ExtensionRuntime): vscode.Disposable
         `${langInstruction} Acknowledge briefly, then wait for my question.`,
       ].join('\n');
       const sessionName = `Finding ${path.basename(finding.file)}:${finding.range.startLine} · ${finding.title.slice(0, 40)}`;
-      const args = [cliPath];
+      const args: string[] = [];
       if (model) args.push('--model', model);
       args.push('--name', sessionName);
       args.push(initialPrompt);
+      // Don't pass `cliPath` as `shellPath` — a malicious workspace
+      // `.vscode/settings.json` could point it at any executable. Spawn the
+      // user's default shell and send the command as input instead, so cliPath
+      // is only ever resolved as an argv[0], not as a shell binary.
       const term = vscode.window.createTerminal({
         name: `Claude · ${path.basename(finding.file)}:${finding.range.startLine}`,
         cwd: root,
-        shellPath: args[0],
-        shellArgs: args.slice(1),
       });
       term.show(true);
+      const isWin = process.platform === 'win32';
+      const cmd = [cliPath, ...args].map((a) => quoteArg(a, isWin)).join(' ');
+      term.sendText(cmd, true);
     }),
   ];
 }

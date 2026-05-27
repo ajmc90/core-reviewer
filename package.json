@@ -2,7 +2,7 @@
   "name": "claude-branch-reviewer",
   "displayName": "Claude Branch Reviewer — AI Code Review",
   "description": "%description%",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "publisher": "ajmc90",
   "icon": "media/icon.png",
   "engines": {
@@ -399,13 +399,19 @@
         },
         "claudeReviewer.sessionReuseScope": {
           "type": "string",
-          "enum": ["all", "within-phase", "off"],
+          "enum": [
+            "all",
+            "within-phase",
+            "off"
+          ],
           "default": "within-phase",
           "description": "%config.sessionReuseScope%"
         },
         "claudeReviewer.contextExcludeGlobs": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": [
             "**/package-lock.json",
             "**/yarn.lock",
@@ -421,7 +427,11 @@
         },
         "claudeReviewer.optimizations": {
           "type": "string",
-          "enum": ["recommended", "conservative", "custom"],
+          "enum": [
+            "recommended",
+            "conservative",
+            "custom"
+          ],
           "enumDescriptions": [
             "Full pipeline: anti-duplication ledger, focused critique, parallel specialists, embedded summary/gaps/alternatives. Best for everyday use.",
             "Anti-duplication and focused critique only. Specialists run serially for slower but more predictable runs.",
