@@ -48,17 +48,37 @@ export interface CliRunOptions {
    * of the review preamble (role + style rules) so the CLI hashes it
    * once and reuses cache across every call within the review. Variable
    * context (project ctx, depth, lang) belongs in the user prompt.
+   *
+   * When the installed CLI doesn't support --append-system-prompt, the
+   * content is folded into the user prompt (with a delimiter) so the
+   * model still receives it — at the cost of cache reuse.
    */
   appendSystemPrompt?: string;
   /**
    * when true, pass --exclude-dynamic-system-prompt-sections so the
    * CLI moves working-directory / environment / memory-paths sections out
    * of the system prompt and into the first user message. Improves cache
-   * reuse across different working directories. Ignored when the CLI is
-   * too old to support the flag.
+   * reuse across different working directories. Silently ignored when the
+   * CLI doesn't advertise the flag.
    */
   excludeDynamicSystemPromptSections?: boolean;
 }
+
+/**
+ * Feature-detection policy for optional CLI flags
+ * -----------------------------------------------
+ * Baseline flags (always pushed; if missing, the extension can't function):
+ *   --print, --verbose, --input-format, --output-format,
+ *   --tools / --allowedTools, --model
+ *
+ * Gated optional flags (skipped silently when --help doesn't advertise them;
+ * a diagnostic line is emitted via onStderr so the user sees what was lost):
+ *   --include-partial-messages   live streaming (final result still arrives)
+ *   --session-id / --resume      cross-call cache reuse via session
+ *   --json-schema                structured output; falls back to text parser
+ *   --append-system-prompt       role/style prompt; folded into user prompt
+ *   --exclude-dynamic-system-prompt-sections  cache-key normalization
+ */
 
 /**
  * Token usage reported by the Claude CLI for a single run.
@@ -131,6 +151,52 @@ export interface CliResult {
 }
 
 /**
+ * Feature detection: parse `claude --help` once per CLI path to learn which
+ * long-form flags the installed CLI supports. Older CLI versions reject
+ * unknown flags with a non-zero exit and "error: unknown option ...", which
+ * would otherwise break reviews when callers opt into newer optimizations
+ * (e.g. --exclude-dynamic-system-prompt-sections).
+ *
+ * Cached at module scope so a single process pays the spawn cost at most
+ * once per cliPath, even though extension.ts builds a fresh client per
+ * command. Falls back to an empty set on timeout/spawn errors — callers
+ * then degrade gracefully by skipping the optional flag.
+ */
+const cliFeatureCache = new Map<string, Promise<Set<string>>>();
+
+function detectCliFeatures(cliPath: string): Promise<Set<string>> {
+  const cached = cliFeatureCache.get(cliPath);
+  if (cached) return cached;
+  const p = new Promise<Set<string>>((resolve) => {
+    let settled = false;
+    const done = (flags: Set<string>) => {
+      if (settled) return;
+      settled = true;
+      resolve(flags);
+    };
+    try {
+      const proc = spawn(cliPath, ['--help'], { env: { ...process.env } });
+      let out = '';
+      proc.stdout.on('data', (d) => { out += d.toString(); });
+      proc.on('error', () => done(new Set()));
+      proc.on('close', () => {
+        const flags = new Set<string>();
+        for (const m of out.matchAll(/--[a-z][a-z0-9-]+/gi)) flags.add(m[0]);
+        done(flags);
+      });
+      setTimeout(() => {
+        try { proc.kill(); } catch { /* ignore */ }
+        done(new Set());
+      }, 5000);
+    } catch {
+      done(new Set());
+    }
+  });
+  cliFeatureCache.set(cliPath, p);
+  return p;
+}
+
+/**
  * Invokes the Claude Code CLI in non-interactive ("print") mode.
  *
  * The CLI is expected to accept the prompt on stdin and respond on stdout
@@ -151,7 +217,46 @@ export class ClaudeCliClient {
     }
   }
 
-  run(prompt: string, opts: CliRunOptions): Promise<CliResult> {
+  async run(prompt: string, opts: CliRunOptions): Promise<CliResult> {
+    // Feature-gate every optional flag against the installed CLI. Older CLI
+    // versions reject unknown flags with a non-zero exit ("error: unknown
+    // option ..."), so we parse --help once per cliPath and only push flags
+    // the binary actually advertises. Detection that fails (empty set) is
+    // treated as "skip optional flags" — conservative, so reviews still run.
+    const supported = await detectCliFeatures(this.cliPath);
+    const detectionFailed = supported.size === 0;
+    const ok = (flag: string) => supported.has(flag);
+    const skippedFlags: string[] = [];
+    const noteSkip = (flag: string) => { skippedFlags.push(flag); };
+
+    const useIncludePartial = ok('--include-partial-messages');
+    if (!useIncludePartial && !detectionFailed) noteSkip('--include-partial-messages');
+
+    const wantSession = !!opts.sessionId;
+    const sessionFlag = opts.resume ? '--resume' : '--session-id';
+    const useSession = wantSession && ok(sessionFlag);
+    if (wantSession && !useSession && !detectionFailed) noteSkip(sessionFlag);
+
+    const wantJsonSchema = !!opts.jsonSchema;
+    const useJsonSchema = wantJsonSchema && ok('--json-schema');
+    if (wantJsonSchema && !useJsonSchema && !detectionFailed) noteSkip('--json-schema');
+
+    const wantAppendSP = !!opts.appendSystemPrompt;
+    const useAppendSP = wantAppendSP && ok('--append-system-prompt');
+    if (wantAppendSP && !useAppendSP && !detectionFailed) noteSkip('--append-system-prompt');
+
+    const wantExcludeDynamic = opts.excludeDynamicSystemPromptSections === true;
+    const useExcludeDynamic = wantExcludeDynamic && ok('--exclude-dynamic-system-prompt-sections');
+    if (wantExcludeDynamic && !useExcludeDynamic && !detectionFailed) noteSkip('--exclude-dynamic-system-prompt-sections');
+
+    // When --append-system-prompt isn't supported, fold the role/style suffix
+    // into the user prompt with a delimiter so the model still receives it.
+    // We lose the prompt-cache benefit (it's now part of variable content)
+    // but the review keeps its guidance — semantically correct over fast.
+    const effectivePrompt = wantAppendSP && !useAppendSP
+      ? `${opts.appendSystemPrompt}\n\n---\n\n${prompt}`
+      : prompt;
+
     const start = Date.now();
     return new Promise((resolve, reject) => {
       // stream-json gives us per-event updates so the UI can show real progress
@@ -161,8 +266,8 @@ export class ClaudeCliClient {
         '--verbose',
         '--input-format', 'stream-json',
         '--output-format', 'stream-json',
-        '--include-partial-messages',
       ];
+      if (useIncludePartial) args.push('--include-partial-messages');
       if (opts.model) args.push('--model', opts.model);
       if (opts.allowedTools && opts.allowedTools.length > 0) {
         args.push('--allowedTools', opts.allowedTools.join(' '));
@@ -174,19 +279,15 @@ export class ClaudeCliClient {
       // continues an existing one. Mutually exclusive. The CLI rejects
       // --session-id if the id already exists, so the orchestrator must track
       // session lifecycle (first call uses session-id, the rest use resume).
-      if (opts.sessionId) {
-        if (opts.resume) {
-          args.push('--resume', opts.sessionId);
-        } else {
-          args.push('--session-id', opts.sessionId);
-        }
+      if (useSession) {
+        args.push(sessionFlag, opts.sessionId!);
       }
       // structured output validated against a JSON Schema. The CLI's
       // own validator retries the model when output doesn't match the
       // schema, so by the time we get the result event the object is
       // already conformant (or the CLI emits an error subtype that we
       // capture via diagnostics). Compatible with stream-json mode.
-      if (opts.jsonSchema) {
+      if (useJsonSchema) {
         args.push('--json-schema', JSON.stringify(opts.jsonSchema));
       }
       // cache-friendly system-prompt management. The stable role +
@@ -195,10 +296,10 @@ export class ClaudeCliClient {
       // exclude-dynamic flag moves working-dir/env/memory-paths out of
       // the system prompt so two users on different machines reviewing
       // the same change get the same cache key.
-      if (opts.appendSystemPrompt) {
-        args.push('--append-system-prompt', opts.appendSystemPrompt);
+      if (useAppendSP) {
+        args.push('--append-system-prompt', opts.appendSystemPrompt!);
       }
-      if (opts.excludeDynamicSystemPromptSections) {
+      if (useExcludeDynamic) {
         args.push('--exclude-dynamic-system-prompt-sections');
       }
 
@@ -230,6 +331,23 @@ export class ClaudeCliClient {
       // failure reason (e.g. SSL/proxy errors, auth refresh failures) as JSON events
       // on stdout — not on stderr — so without this the user sees an empty stderr.
       const diagnostics: string[] = [];
+
+      // Surface any flags we had to skip because the installed CLI doesn't
+      // support them. Both visible to the user (onStderr → OutputChannel +
+      // log event) and folded into the failure message if the run fails.
+      if (detectionFailed) {
+        const msg = `[cliClient] could not detect CLI features (--help failed or timed out); optional optimizations skipped`;
+        diagnostics.push(msg);
+        opts.onStderr?.(msg + '\n');
+      }
+      for (const f of skippedFlags) {
+        const detail = f === '--append-system-prompt'
+          ? ' (content folded into user prompt as fallback)'
+          : '';
+        const msg = `[cliClient] CLI does not support ${f}; skipping${detail}`;
+        diagnostics.push(msg);
+        opts.onStderr?.(msg + '\n');
+      }
       // Telemetry sinks: usage from message_delta and result events, tools the
       // model invoked, and CLI-level api_retry events. message_delta.usage is
       // accumulative within a single message so the last one wins; result.usage
@@ -367,7 +485,7 @@ export class ClaudeCliClient {
       // stream-json input expects newline-delimited user messages.
       const userMsg = {
         type: 'user',
-        message: { role: 'user', content: prompt },
+        message: { role: 'user', content: effectivePrompt },
       };
       proc.stdin.write(JSON.stringify(userMsg) + '\n');
       proc.stdin.end();
