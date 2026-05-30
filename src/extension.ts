@@ -21,9 +21,84 @@ import { registerAllCommands } from './commands';
 
 const GROUPBY_KEY = 'claudeReviewer.findingsGroupBy';
 
+// One-time forced-default migrations, each LABELED BY THE RELEASE it ships in.
+// On the first activation after an update, any migration whose version is newer
+// than the highest one this install has already applied (a high-water-mark stored
+// in globalState) runs exactly once, then records the newest applied version and
+// never re-applies — so a user who later turns a flag back off is respected.
+//
+// To force a future default: append a NEW entry tagged with the release it lands
+// in; never mutate an existing entry. Keying on the release version (not an opaque
+// counter, and not the live extension version — which would re-fire every release)
+// makes "forced once, in version X" self-documenting and correct.
+interface ForcedDefaultMigration {
+  /** The extension release this forced default shipped in. */
+  version: string;
+  defaults: ReadonlyArray<{ key: string; value: unknown }>;
+}
+const FORCED_DEFAULT_MIGRATIONS: ReadonlyArray<ForcedDefaultMigration> = [
+  {
+    version: '0.7.0',
+    defaults: [
+      { key: 'effortByPass', value: true },
+      { key: 'leanExplore', value: true },
+    ],
+  },
+];
+const FORCED_DEFAULTS_KEY = 'claudeReviewer.forcedDefaultsAppliedThrough';
+
+/** a > b for simple dotted "x.y.z" versions (no pre-release tags expected). */
+function isNewerVersion(a: string, b: string): boolean {
+  const pa = a.split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = b.split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d !== 0) return d > 0;
+  }
+  return false;
+}
+
+/**
+ * Apply any forced-default migration newer than the stored high-water-mark, once.
+ * Only writes a setting when the user's current effective value differs from the
+ * target, so a fresh install (already on the new package.json defaults) is left
+ * untouched — only an explicit, stale `false` from before the update is overridden.
+ */
+async function forceOptimizationDefaultsOnce(
+  context: vscode.ExtensionContext,
+  log: (m: string) => void,
+): Promise<void> {
+  const appliedThrough = context.globalState.get<string>(FORCED_DEFAULTS_KEY, '0.0.0');
+  const pending = FORCED_DEFAULT_MIGRATIONS.filter((m) => isNewerVersion(m.version, appliedThrough));
+  if (pending.length === 0) return; // already migrated past every defined version
+  const cfg = vscode.workspace.getConfiguration('claudeReviewer');
+  const changed: string[] = [];
+  for (const m of pending) {
+    for (const { key, value } of m.defaults) {
+      try {
+        if (cfg.get(key) === value) continue; // already at the new default — don't touch the user's settings
+        await cfg.update(key, value, vscode.ConfigurationTarget.Global);
+        changed.push(`${key}=${String(value)} (v${m.version})`);
+      } catch (e) {
+        log(`[migrate] could not force claudeReviewer.${key}: ${(e as Error).message}`);
+      }
+    }
+  }
+  const newest = pending.reduce((max, m) => (isNewerVersion(m.version, max) ? m.version : max), appliedThrough);
+  await context.globalState.update(FORCED_DEFAULTS_KEY, newest);
+  log(
+    changed.length > 0
+      ? `[migrate] forced optimization defaults through v${newest}: ${changed.join(', ')}`
+      : `[migrate] optimization defaults through v${newest} already in effect; nothing to force`,
+  );
+}
+
 export async function activate(context: vscode.ExtensionContext) {
   const output = vscode.window.createOutputChannel('Claude Review', { log: true });
   const log = (m: string) => output.appendLine(m);
+
+  // Force validated optimization defaults once, on the first run after an update.
+  void forceOptimizationDefaultsOnce(context, log);
 
   const tr = (key: Parameters<typeof t>[0], params?: Record<string, string | number>) =>
     t(key, getLang(context), params);

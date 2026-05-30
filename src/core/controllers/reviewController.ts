@@ -45,7 +45,7 @@ function buildOrchestrator(
   // Opus-4.8 per-pass --effort, opt-in (default OFF). Derived from the same
   // reasoningDepth knob so it composes rather than adding a second depth dial.
   // When off the callback is undefined → no --effort flag → byte-identical runs.
-  const effortByPass = cfg.get<boolean>('effortByPass', false);
+  const effortByPass = cfg.get<boolean>('effortByPass', true);
   const effortDepth = extra.opts?.depth ?? 'deep';
   const sampleStore = new SampleStore(rt.ctx);
   return new ReviewOrchestrator({
@@ -90,7 +90,7 @@ function buildOrchestrator(
     embedAlternativesInCritique: presetOn('embedAlternativesInCritique'),
     useExploreSubagent: presetOn('useExploreSubagent'),
     effortForPass: effortByPass ? (pass: PassName) => resolveEffortForPass(effortDepth, pass) : undefined,
-    leanExplore: cfg.get<boolean>('leanExplore', false),
+    leanExplore: cfg.get<boolean>('leanExplore', true),
     // One sessions bundle per orchestrator instance (= per review). When the
     // master switch is off OR scope='off', we still create a bundle with
     // scope='off' so the CLI wrappers can route through the same getSessionForPass

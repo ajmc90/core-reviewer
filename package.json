@@ -404,6 +404,11 @@
             "within-phase",
             "off"
           ],
+          "enumDescriptions": [
+            "Discouraged — one session for the whole review; the transcript accumulates so per-pass effective tokens scale ~O(n²) (5-7× on long reviews). Prefer within-phase.",
+            "Recommended — fresh session per phase boundary; best balance of prompt-cache reuse and token cost.",
+            "No session reuse; every pass is independent (highest per-pass cost, simplest mental model)."
+          ],
           "default": "within-phase",
           "description": "%config.sessionReuseScope%"
         },
@@ -501,16 +506,17 @@
         "claudeReviewer.useExploreSubagent": {
           "type": "boolean",
           "default": false,
+          "deprecationMessage": "%config.useExploreSubagent.deprecated%",
           "description": "%config.useExploreSubagent%"
         },
         "claudeReviewer.effortByPass": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "description": "%config.effortByPass%"
         },
         "claudeReviewer.leanExplore": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "description": "%config.leanExplore%"
         }
       }
