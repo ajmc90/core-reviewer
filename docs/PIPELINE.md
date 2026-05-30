@@ -27,6 +27,8 @@ E · Self-critique    →  Re-reads every finding. Keeps, revises, drops, or mer
 | **E · Critique + summary** | **Self-critique** | Tags every prior finding `keep / revise / drop / merge` with a reason. |
 | | **Final summary** | Verdict · risk score · executive summary · top concerns · strengths. |
 
+> **Lean discovery** — by default (`leanExplore`) the exploration pass emits *compact* findings. It still covers every file — it's the safety net that sees the whole enriched diff — but the depth (exploit detail, fixes, alternatives) gets added later by the specialists and critique, on the findings that survive. Exploration is the pipeline's biggest single time sink; trimming the prose it writes (and that critique re-does anyway) is the cheapest latency win there is. → `leanExplore` in [Settings](SETTINGS.md#performance--cost).
+
 ## What's inside a finding
 
 Every finding ships with:
@@ -108,6 +110,10 @@ Every review reports five derived metrics, surfaced as a single human-readable l
 | `deep` *(default)* | Reads every changed line; asks "what could go wrong" on each. |
 | `obsessive` | Enumerates ≥3 failure modes + ≥2 alternatives per change, then self-critiques. |
 
+### Per-pass effort
+
+With `effortByPass` on (default), reasoning depth also drives the CLI's `--effort` per pass — but only ever *downward*. The mechanical passes (structural file discovery, the exploration change map, the final summary) run at low effort because deep reasoning buys them nothing; the analytical passes (specialists, gaps, alternatives, critique) stay at the model's own default. The payoff is a faster discovery phase with no change to what gets reviewed. Silently ignored on CLI versions that don't expose `--effort`. → `effortByPass` in [Settings](SETTINGS.md#performance--cost).
+
 ## The panel
 
 The review panel is a drag-resizable two-pane layout with a collapsible left rail and an activity-bar sidebar.
@@ -160,7 +166,13 @@ Controlled by `claudeReviewer.sessionReuseScope`:
 | Value | Behavior |
 |---|---|
 | `within-phase` *(default)* | Reset at each phase boundary. Best balance for typical reviews. |
-| `all` | Legacy — one session across all passes. Quadratic risk on large reviews. |
+| `all` | Discouraged — one session across all passes. Quadratic token growth on large reviews. |
 | `off` | No reuse; each pass spawns a fresh CLI process. |
 
 If `--resume` ever fails (expired or corrupted session), the orchestrator resets that session and the next pass starts fresh — the review keeps running.
+
+## When a pass is blocked
+
+Reviewing deliberately insecure code is a primary use case — and occasionally Anthropic's Usage Policy flags a pass as security-sensitive ("cyber") content and refuses it. Self-critique is the usual culprit: it aggregates every exploit-level finding into one prompt. When it happens, the extension **auto-skips that one pass** — surfaced clearly in the live log — and the review finishes with everything the other passes found. No cryptic "is the CLI installed?" error, no stuck run, no decision prompt.
+
+Two things keep it rare: secret-bearing files (`.env*`) are stripped from the prompt by default (see `contextExcludeGlobs` in [Settings](SETTINGS.md#context--filtering)), and the refusal is recognized for what it is instead of being treated as a crash.

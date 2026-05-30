@@ -19,7 +19,7 @@ Every setting lives under `claudeReviewer.*` in VS Code's settings. Most users n
 |---|---|---|
 | `contextFiles` | `CLAUDE.md`, `README.md`, `CONTRIBUTING.md`, `ARCHITECTURE.md` | Project docs Claude always reads. |
 | `ignoreGlobs` | sensible defaults | Glob patterns to exclude from the review entirely (`node_modules`, `dist`, lockfiles, etc.). |
-| `contextExcludeGlobs` | lockfiles + snapshots | Patterns whose **content** is omitted but whose files still appear in the changed-files list. Stops auto-generated content from inflating the prompt without informing the review. |
+| `contextExcludeGlobs` | `.env*` + lockfiles + snapshots | Patterns whose **content** is omitted — the file still appears in the changed-files list. Keeps secrets out of the prompt and stops auto-generated content from inflating it without informing the review. |
 | `includeUntrackedFiles` | `false` | Include untracked files in the review. |
 | `maxDiffBytes` | `1500000` | Chunk threshold for huge diffs. |
 
@@ -27,11 +27,13 @@ Every setting lives under `claudeReviewer.*` in VS Code's settings. Most users n
 
 | Key | Default | What it does |
 |---|---|---|
-| `sessionReuseScope` | `within-phase` | `within-phase` resets at phase boundaries · `all` (legacy) keeps one session · `off` disables reuse. → [Session reuse](PIPELINE.md#session-reuse) |
+| `sessionReuseScope` | `within-phase` | `within-phase` resets at phase boundaries · `all` (discouraged — quadratic token growth) keeps one session · `off` disables reuse. → [Session reuse](PIPELINE.md#session-reuse) |
 | `parallelSpecialists` | `true` | Run security / performance / a11y / tests concurrently. |
 | `parallelSpecialistsConcurrency` | `4` | Max specialists running at once (1–8). |
 | `cliTimeoutMs` | `600000` | Per-pass CLI timeout (10 min default). |
 | `cacheFriendlySystemPrompt` | `true` | Move the stable reviewer role into the CLI's system prompt for better prompt-cache reuse across runs. |
+| `effortByPass` | `true` | Set per-pass `--effort` from reasoning depth — mechanical passes (structural, exploration, summary) run lighter to cut wall-clock; analytical passes stay at the model default. Ignored on CLI versions without `--effort`. → [Per-pass effort](PIPELINE.md#per-pass-effort) |
+| `leanExplore` | `true` | Exploration emits compact findings — full breadth, with the depth added later by the specialist and critique passes. Trims the pipeline's biggest single time sink. → [Lean discovery](PIPELINE.md#what-each-pass-does) |
 
 ## Translation
 
@@ -61,7 +63,7 @@ When `optimizations` is `custom`, these individual flags apply:
 | `embedSummaryInCritique` | `true` | Skip the dedicated Summary pass and have Critique emit it. |
 | `embedGapsInCritique` | `true` | Skip the dedicated Gaps pass and fold it into Critique. |
 | `embedAlternativesInCritique` | `true` | Skip the dedicated Alternatives pass and fold it into Critique. |
-| `useExploreSubagent` | `false` | Delegate structural-pass file discovery to the CLI's Explore sub-agent (Haiku, read-only). Cheaper when the CLI version supports it. |
+| `useExploreSubagent` | `false` | **Deprecated.** Delegate structural-pass file discovery to the CLI's Explore sub-agent. There's no reliable way to detect whether the installed CLI exposes it, and delegating can be slower with no measured win. Left off. |
 
 ## Debug
 

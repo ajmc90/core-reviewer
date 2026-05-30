@@ -189,7 +189,7 @@ Yes. `Claude Review: Review Uncommitted Changes` reviews your working tree again
 <details>
 <summary><b>How do I make a review faster / cheaper?</b></summary>
 
-Drop reasoning depth to `fast` or `balanced`, or untick passes you don't need. The cost pill updates live so you can see the impact. Session reuse is on by default and does most of the heavy lifting already.
+Drop reasoning depth to `fast` or `balanced`, or untick passes you don't need. The cost pill updates live so you can see the impact. Session reuse, per-pass effort tuning, and lean discovery are all on by default — they do most of the heavy lifting already.
 
 </details>
 
@@ -205,7 +205,7 @@ Drop reasoning depth to `fast` or `balanced`, or untick passes you don't need. T
 
 ## Privacy
 
-The extension does not send code to any third-party API of its own. It shells out to the `claude` CLI on your machine, which talks to Anthropic under your account. All state is stored in VS Code's workspace storage. No telemetry.
+The extension does not send code to any third-party API of its own. It shells out to the `claude` CLI on your machine, which talks to Anthropic under your account. Secret files (`.env*`) are stripped from the prompt by default — the review sees that they changed, not their contents. All state is stored in VS Code's workspace storage. No telemetry.
 
 ---
 
