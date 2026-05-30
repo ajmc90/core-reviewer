@@ -21,6 +21,7 @@ export async function runExplorePass(
     changedFiles: state.changedFiles,
     extraContext: '',
     structuralRisks: state.structuralRisks,
+    leanMode: deps.leanExplore === true,
     lang: state.opts.lang,
   });
   log(`[explore] prompt = ${prompt.length} chars (${Math.round(prompt.length / 1024)} KB)`);

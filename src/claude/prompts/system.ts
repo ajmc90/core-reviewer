@@ -1,6 +1,6 @@
 import { ProjectContext, ReasoningDepth } from '../../types';
 import { Lang } from '../../i18n';
-import { languageDirective } from './shared';
+import { languageDirective, JSON_CONTRACT_FINDINGS_ONLY } from './shared';
 
 /**
  * Depth → reading-style instructions. Stable across reviews; depends on a
@@ -39,6 +39,23 @@ export const STABLE_SYSTEM_PROMPT_SUFFIX = [
   '- Acknowledge trade-offs honestly. If your suggestion has a downside, say so.',
   '- Do not nitpick formatting that a formatter would handle.',
   '- Do not invent. If you are not sure, lower confidence and say what you would need to verify.',
+].join('\n');
+
+/**
+ * Stable suffix + the invariant JSON findings contract, combined for the
+ * cache-friendly path. The 7 findings-emitting passes (explore + the four
+ * specialists + gaps + permute) hoist this whole block to --append-system-prompt
+ * so the ~1.5K-token contract is hashed ONCE and served as cache_read instead of
+ * being re-paid as cache_creation in every pass's user-prompt tail. Each of
+ * those builders drops the contract from its user prompt when isCacheFriendly()
+ * returns true. Deliberately NOT used for structural / critique / summary —
+ * those passes carry their own bespoke output contracts and must not receive
+ * the findings-only one.
+ */
+export const STABLE_SYSTEM_PROMPT_SUFFIX_WITH_CONTRACT = [
+  STABLE_SYSTEM_PROMPT_SUFFIX,
+  '',
+  JSON_CONTRACT_FINDINGS_ONLY,
 ].join('\n');
 
 /**
@@ -81,6 +98,17 @@ export function buildVariableContext(ctx: ProjectContext, depth: ReasoningDepth,
 let cacheFriendlyMode = false;
 export function setCacheFriendlyMode(on: boolean): void {
   cacheFriendlyMode = on;
+}
+
+/**
+ * Read the cache-friendly flag. Findings builders call this to decide whether to
+ * drop the JSON contract from their user prompt (because cli.ts is hoisting it
+ * to --append-system-prompt via STABLE_SYSTEM_PROMPT_SUFFIX_WITH_CONTRACT).
+ * False outside an orchestrator run (estimator preview, tests) so those paths
+ * keep the full self-contained prompt.
+ */
+export function isCacheFriendly(): boolean {
+  return cacheFriendlyMode;
 }
 
 /**

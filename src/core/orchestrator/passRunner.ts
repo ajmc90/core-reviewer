@@ -7,6 +7,7 @@ import { report, checkCancel } from './helpers';
 import { PassMetrics } from './metrics';
 import { emitTelemetry, ReviewMetricsAccumulator } from './telemetry';
 import { FindingLedger } from './ledger';
+import { isCliContentRefusal } from '../../claude/cliClient';
 
 export interface PlannedPassResult {
   findings: Finding[];
@@ -110,6 +111,28 @@ export async function executePassWithDecisions(
           at: Date.now(),
         });
         throw new ReviewPausedError(state);
+      }
+      // Anthropic content-policy refusal: retrying the identical prompt is
+      // deterministically futile and stopping would kill an otherwise-complete
+      // review. Auto-skip this pass, surface it clearly, and let the pipeline
+      // finish — the user keeps every finding the other passes produced.
+      if (isCliContentRefusal(e)) {
+        state.skippedPasses.push(pass);
+        deps.onStateSnapshot?.(state);
+        log(`[${pass}] auto-skipped: blocked by Anthropic content policy`);
+        events?.emit({
+          kind: 'conditionalSkip',
+          pass,
+          reason: "Blocked by Anthropic's content policy (security-sensitive content) — skipped automatically",
+          at: Date.now(),
+        });
+        events?.emit({
+          kind: 'log',
+          level: 'warn',
+          message: `The "${pass}" pass was blocked by Anthropic's Usage Policy as security-sensitive content and was skipped automatically — the review continued without it. ${e?.message ?? ''}`,
+          at: Date.now(),
+        });
+        return;
       }
       const errMsg = e?.message ?? String(e);
       log(`[${pass}] failed: ${errMsg}`);

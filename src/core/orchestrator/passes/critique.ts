@@ -1,7 +1,7 @@
 import { Finding, PartialReviewState, ReviewSummary } from '../../../types';
 import { buildCritiquePrompt } from '../../../claude/prompts';
 import { OrchestratorDeps } from '../types';
-import { stripIdForPrompt, stripFindingForCritique } from '../helpers';
+import { stripFindingForCritique } from '../helpers';
 import { runCli } from '../cli';
 import { parseCritiqueOutput, normalizeCritiqueFinding } from '../../../claude/critiqueParser';
 import { PassName } from '../../events';
@@ -151,7 +151,15 @@ export async function runCritiquePass(
     if (!short) short = `f${i + 1}`;
     shortToReal.set(short, f.id);
     realToShort.set(f.id, short);
-    return { id: short, ...(useFocusedDiff ? stripFindingForCritique(f) : stripIdForPrompt(f)) };
+    // Always strip to the decision-relevant fields. Critique decides
+    // keep/drop/merge/revise from file/range/severity/category/title/
+    // description/reasoning/evidence/confidence; the dropped fields are dead
+    // weight for that decision and a `revise` re-derives them via
+    // normalizeCritiqueFinding (suggestedFix/relatedTo/translations/silence
+    // metadata are re-attached from `prior` in the revise branch below).
+    // Decoupled from critiqueFocusedDiff so the token win lands even when the
+    // full enrichedDiff is sent (critiqueFocusedDiff=off).
+    return { id: short, ...stripFindingForCritique(f) };
   });
 
   // ── 2. Call the CLI ─────────────────────────────────────────────
@@ -260,6 +268,13 @@ export async function runCritiquePass(
   // ── 6. Apply decisions to prior findings ─────────────────────────
   const decisionById = new Map(parsed.decisions.map((d) => [d.id, d]));
   const counts = { kept: 0, revised: 0, dropped: 0, merged: 0, newFindings: newFindings.length };
+  // Track how many of the DROPPED findings were extensions of a prior finding
+  // (declared via extendsFinding/relationship, or linked via relatedTo). The
+  // anti-duplication contract deliberately tells specialists to EXTEND when in
+  // doubt and lets critique cull the weak ones — so dropping extensions is the
+  // system working as designed, not an anomaly. Used by the drop-rate
+  // guardrail below to avoid false-positive alerts.
+  let droppedExtensions = 0;
   const updated: Finding[] = [];
   for (const prior of state.findings) {
     const short = realToShort.get(prior.id);
@@ -277,6 +292,7 @@ export async function runCritiquePass(
     }
     if (d.action === 'drop') {
       counts.dropped++;
+      if (prior.extendsFinding || prior.relationship || prior.relatedTo) droppedExtensions++;
       updated.push({
         ...prior,
         decision: 'drop',
@@ -332,29 +348,45 @@ export async function runCritiquePass(
   updated.push(...newFindings);
 
   // ── 8. drop-rate guardrail ────────────────────────────────
-  // When critique drops more than 60% of prior findings the user almost
-  // always wants to know — sometimes critique is justifiably ruthless,
-  // but more often it's a sign of a model glitch (prompt confusion,
-  // truncated response, etc.). Emit a critiqueAlert event so the panel
-  // can surface a sub-banner; the user can then audit via the Revised
-  // tab and Restore individual findings.
+  // A high overall drop rate is NOT inherently a glitch. The anti-duplication
+  // contract (prompts/shared.ts) deliberately tells specialists to EXTEND when
+  // in doubt and relies on critique to cull the weak extensions — so dropping
+  // many *extension* findings is the pipeline working as designed. The signal
+  // actually worth a warning is critique dropping *standalone* (non-extension)
+  // findings aggressively, which more often points at prompt confusion or a
+  // truncated response. We split the two: an all-extension cull logs an
+  // informational note (no panel alert — that was the false positive users
+  // learned to ignore); a standalone-heavy drop still raises the critiqueAlert
+  // so the Revised-tab audit + Restore affordance surfaces.
   const totalPrior = state.findings.length;
   if (totalPrior > 0 && counts.dropped / totalPrior > 0.6) {
     const pct = Math.round((counts.dropped / totalPrior) * 100);
-    log(`[${passKey}] high-drop-rate alert: dropped ${counts.dropped}/${totalPrior} (${pct}%)`);
-    events?.emit({
-      kind: 'log',
-      level: 'warn',
-      message: `Critique was unusually aggressive (dropped ${counts.dropped}/${totalPrior} findings = ${pct}%). Review the Revised tab carefully — restore any drops you disagree with.`,
-      at: Date.now(),
-    });
-    events?.emit({
-      kind: 'critiqueAlert',
-      severity: 'high-drop-rate',
-      dropped: counts.dropped,
-      total: totalPrior,
-      at: Date.now(),
-    });
+    const droppedStandalone = counts.dropped - droppedExtensions;
+    if (droppedStandalone === 0) {
+      log(`[${passKey}] dropped ${counts.dropped}/${totalPrior} (${pct}%) — all were extensions culled by design; no standalone findings lost`);
+      events?.emit({
+        kind: 'log',
+        level: 'info',
+        message: `Critique merged or culled ${counts.dropped} duplicate/weak extension finding(s) by design — no standalone findings were lost. Open the "Revised" tab if you want to audit.`,
+        at: Date.now(),
+      });
+    } else {
+      const standalonePct = Math.round((droppedStandalone / totalPrior) * 100);
+      log(`[${passKey}] high-drop-rate alert: dropped ${counts.dropped}/${totalPrior} (${pct}%) — ${droppedStandalone} standalone (${standalonePct}%), ${droppedExtensions} extension(s)`);
+      events?.emit({
+        kind: 'log',
+        level: 'warn',
+        message: `Critique dropped ${droppedStandalone} standalone finding(s)${droppedExtensions > 0 ? ` plus ${droppedExtensions} extension(s)` : ''} — ${pct}% of ${totalPrior}. Review the "Revised" tab and restore any standalone drops you disagree with.`,
+        at: Date.now(),
+      });
+      events?.emit({
+        kind: 'critiqueAlert',
+        severity: 'high-drop-rate',
+        dropped: counts.dropped,
+        total: totalPrior,
+        at: Date.now(),
+      });
+    }
   }
 
   // detect findings the model forgot to emit a decision for. The

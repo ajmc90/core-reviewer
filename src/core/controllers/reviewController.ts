@@ -11,6 +11,7 @@ import { getLang } from '../../i18n';
 import { ExtensionRuntime } from '../events/extensionContext';
 import { loadPartial, savePartial } from '../stores/partialState';
 import { OPTIMIZATION_PRESETS, OptimizationPresets, presetToFlag } from '../orchestrator/optimizationPresets';
+import { effortForPass as resolveEffortForPass } from '../orchestrator/effort';
 
 function buildOrchestrator(
   rt: ExtensionRuntime,
@@ -41,6 +42,11 @@ function buildOrchestrator(
     if (!p) return OPTIMIZATION_PRESETS.recommended[name];
     return p[name];
   };
+  // Opus-4.8 per-pass --effort, opt-in (default OFF). Derived from the same
+  // reasoningDepth knob so it composes rather than adding a second depth dial.
+  // When off the callback is undefined → no --effort flag → byte-identical runs.
+  const effortByPass = cfg.get<boolean>('effortByPass', false);
+  const effortDepth = extra.opts?.depth ?? 'deep';
   const sampleStore = new SampleStore(rt.ctx);
   return new ReviewOrchestrator({
     git: new GitService(root),
@@ -53,6 +59,7 @@ function buildOrchestrator(
     cliTimeoutMs: cfg.get<number>('cliTimeoutMs', 600000),
     ignoreGlobs: cfg.get<string[]>('ignoreGlobs', []),
     contextExcludeGlobs: cfg.get<string[]>('contextExcludeGlobs', [
+      '**/.env*',
       '**/package-lock.json',
       '**/yarn.lock',
       '**/pnpm-lock.yaml',
@@ -82,6 +89,8 @@ function buildOrchestrator(
     embedGapsInCritique: presetOn('embedGapsInCritique'),
     embedAlternativesInCritique: presetOn('embedAlternativesInCritique'),
     useExploreSubagent: presetOn('useExploreSubagent'),
+    effortForPass: effortByPass ? (pass: PassName) => resolveEffortForPass(effortDepth, pass) : undefined,
+    leanExplore: cfg.get<boolean>('leanExplore', false),
     // One sessions bundle per orchestrator instance (= per review). When the
     // master switch is off OR scope='off', we still create a bundle with
     // scope='off' so the CLI wrappers can route through the same getSessionForPass

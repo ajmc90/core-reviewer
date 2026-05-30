@@ -1,7 +1,7 @@
 import { ChangeMapEntry, DiffFile, FindingIndexEntry, ProjectContext, ReasoningDepth } from '../../../types';
 import { Lang } from '../../../i18n';
 import { FindingLedger } from '../../../core/orchestrator/ledger';
-import { buildSystemPreamble } from '../system';
+import { buildSystemPreamble, isCacheFriendly } from '../system';
 import { JSON_CONTRACT_FINDINGS_ONLY, antiDuplicationBlock, changeMapBlock } from '../shared';
 
 
@@ -42,7 +42,7 @@ export function buildSecurityPrompt(args: {
     '--- DIFF ---',
     args.diff,
     '',
-    JSON_CONTRACT_FINDINGS_ONLY,
+    ...(isCacheFriendly() ? [] : [JSON_CONTRACT_FINDINGS_ONLY]),
   ]
     .filter(Boolean)
     .join('\n');

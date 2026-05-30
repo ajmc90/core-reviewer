@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { GitService } from '../../git/gitService';
-import { ClaudeCliClient } from '../../claude/cliClient';
+import { ClaudeCliClient, CliEffort } from '../../claude/cliClient';
 import { PartialReviewState } from '../../types';
 import { ReviewEventBus, PassFailureDecision, PassName } from '../events';
 import { ReviewSessions } from './sessionManager';
@@ -149,6 +149,25 @@ export interface OrchestratorDeps {
    * with the Explore sub-agent enabled.
    */
   useExploreSubagent?: boolean;
+  /**
+   * Opus-4.8 per-pass reasoning effort. When set, cli.ts calls this for each
+   * pass and sends the result as --effort on the session-creating call (never
+   * on --resume). Returns undefined for a pass to leave effort at the model
+   * default. Wired opt-in via claudeReviewer.effortByPass (default OFF) — when
+   * the callback is absent no --effort flag is pushed and reviews are
+   * byte-identical to the pre-effort behavior. --effort is a latency + quality
+   * dial (thinking/output tokens), not a cache_creation cost saver.
+   */
+  effortForPass?: (pass: PassName) => CliEffort | undefined;
+  /**
+   * when true, the explore pass emits COMPACT findings (full breadth, trimmed
+   * per-finding depth: one-sentence description/reasoning, one evidence quote,
+   * empty questions/alternatives, no suggestedFix). explore's wall-clock is
+   * output-bound and the #1 time sink; the specialist + critique passes re-add
+   * depth to findings that survive. Read from claudeReviewer.leanExplore
+   * (default OFF). Does NOT change which files/issues explore covers.
+   */
+  leanExplore?: boolean;
   /**
    * Session-reuse settings: when sessions is set, the CLI wrappers will
    * pass --session-id / --resume to the CLI so passes can share prompt cache.

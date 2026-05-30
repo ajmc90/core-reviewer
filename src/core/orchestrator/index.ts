@@ -33,6 +33,12 @@ export class ReviewOrchestrator {
     const start = Date.now();
     const { events } = this.deps;
 
+    // Warm CLI feature detection off the critical path. bootstrapState below
+    // spends real time on git diff + project-context IO; firing the `claude
+    // --help` probe now means the first pass doesn't pay the detection spawn.
+    // Fire-and-forget — the first run() awaits the same cached Promise.
+    this.deps.cli.prewarm();
+
     // Aggregate metrics across all passes so we can emit one summary at end
     // of run. Placed on deps so passRunner's emitTelemetry can fold into it
     // without us threading a parameter through every pass-execution layer.
@@ -185,6 +191,10 @@ export class ReviewOrchestrator {
     if (reviewMetrics.parallelSpeedup !== undefined && reviewMetrics.parallelSpeedup > 1.2) {
       insightParts.push(`${reviewMetrics.parallelSpeedup.toFixed(1)}× parallel speedup`);
     }
+    // Surface whether critique embedded the summary (one fewer CLI call) or the
+    // dedicated summary pass ran. Makes the embedSummaryInCritique optimization
+    // observable in the live log without a breakdown click.
+    insightParts.push(state.embeddedSummary ? 'summary embedded in critique' : 'summary: separate pass');
     if (insightParts.length > 0) {
       events?.emit({
         kind: 'log',

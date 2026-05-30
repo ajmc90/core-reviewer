@@ -5,6 +5,20 @@ import { JSON_CONTRACT_FINDINGS_ONLY } from '../shared';
 
 // ─── PHASE A — DISCOVERY ──────────────────────────────────────────────
 
+/**
+ * Lean-mode instruction: explore keeps FULL breadth (it is the only pass that
+ * sees the whole enriched diff, so it must stay the safety net) but emits
+ * COMPACT findings. explore's wall-clock is output-bound (~16-19K tokens / 200s+
+ * across real runs), and the depth it writes here is largely redone by the
+ * specialist + critique passes that extend the same findings. Trimming per-
+ * finding verbosity attacks the #1 time sink without dropping coverage.
+ */
+const LEAN_EXPLORE_INSTRUCTION = [
+  'OUTPUT BUDGET — keep every finding COMPACT. You are the breadth pass and the changeMap builder, NOT the depth pass.',
+  'For each finding emit only: title, file, startLine, endLine, severity, category, a ONE-sentence description, a ONE-sentence reasoning, and AT MOST ONE short evidence quote. Set "questionsRaised": [] and "alternativesConsidered": [], and OMIT "suggestedFix" entirely.',
+  'The specialist passes (security, performance, accessibility, tests) and the critique pass run AFTER you and will add exploit detail, fixes, and alternatives to the findings that matter. Spending output here on depth just gets re-done downstream and slows the whole review. Cover everything; explain it briefly.',
+].join('\n');
+
 export function buildExplorePrompt(args: {
   ctx: ProjectContext;
   depth: ReasoningDepth;
@@ -15,6 +29,8 @@ export function buildExplorePrompt(args: {
   changedFiles: DiffFile[];
   extraContext?: string;
   structuralRisks?: string[];
+  /** when true, emit compact findings (full breadth, trimmed depth). Opt-in via claudeReviewer.leanExplore. */
+  leanMode?: boolean;
   lang: Lang;
 }): string {
   return [
@@ -42,6 +58,7 @@ export function buildExplorePrompt(args: {
     'PART 1 — Build a mental model. For each changed file, classify what kind of change it is and how far its effects reach. This map will be passed to every later pass so they can focus.',
     '',
     'PART 2 — Walk every changed file and surface findings about correctness, bugs, regressions and missing edge cases. Do NOT focus on style/perf/security/a11y yet — those are dedicated later passes; only flag them here if they are blatant and you would feel bad letting them through.',
+    ...(args.leanMode ? ['', LEAN_EXPLORE_INSTRUCTION] : []),
     '',
     'Respond with a SINGLE JSON object of this exact shape (no prose, no fences):',
     '',

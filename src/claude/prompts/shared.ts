@@ -241,11 +241,6 @@ export function antiDuplicationBlock(
         '       payload examples. Same bug, your lens enriches it. Critique merges if redundant.',
         '    ❌ SKIP would lose the security depth the user needs to triage and fix.',
         '',
-        '  Ledger has:  [f5] L1-12 explore/major/accessibility: Color contrast dropped below WCAG AA',
-        '  You are the accessibility specialist:',
-        '    ✅ EXTEND with measured contrast ratios per text/background pair, severity per WCAG level.',
-        '    ❌ SKIP only if your output would be word-for-word "Color contrast dropped below WCAG AA".',
-        '',
         'NEVER use the legacy "Related: " title prefix — extendsFinding/relationship replace it.',
         '',
       ]

@@ -3,7 +3,24 @@ import { PassName } from '../events';
 import { OrchestratorDeps } from './types';
 import { SessionState, getSessionForPass, markSessionInitialized, resetSession } from './sessionManager';
 import { schemaForPass } from '../../claude/schemas';
-import { STABLE_SYSTEM_PROMPT_SUFFIX } from '../../claude/prompts/system';
+import { STABLE_SYSTEM_PROMPT_SUFFIX, STABLE_SYSTEM_PROMPT_SUFFIX_WITH_CONTRACT } from '../../claude/prompts/system';
+
+/**
+ * Passes whose findings-only JSON contract is hoisted into --append-system-prompt
+ * in cache-friendly mode (their builders drop it from the user prompt via
+ * isCacheFriendly()). These are the REPEATED passes where re-paying the ~1.5K
+ * contract as cache_creation each call actually adds up.
+ *
+ * Deliberately EXCLUDES:
+ *  - explore: runs once AND also emits a changeMap; hoisting the "emit ONLY a
+ *    findings array" contract into the system prompt risks suppressing the
+ *    changeMap that scopes every downstream specialist. Negligible saving, real
+ *    risk — keep its contract inline.
+ *  - structural/critique/summary: carry their own bespoke output contracts.
+ */
+const FINDINGS_CONTRACT_PASSES = new Set<PassName>([
+  'security', 'performance', 'accessibility', 'tests', 'gaps', 'permute',
+]);
 
 /**
  * Wrappers around the raw CLI client that add per-pass instrumentation: text
@@ -83,15 +100,33 @@ async function invokeCli(
   // doesn't depend on per-machine state. The variable preamble (project
   // ctx + depth) stays in the user prompt where it belongs.
   const useCacheFriendly = deps.cacheFriendlySystemPrompt === true;
+  // In cache-friendly mode the stable role/style suffix rides
+  // --append-system-prompt. For findings-emitting passes we ALSO hoist the
+  // invariant JSON findings contract there (builders drop it from the user
+  // prompt via isCacheFriendly()), so the ~1.5K-token contract is hashed once
+  // and served cache_read instead of re-paid as cache_creation every pass.
+  const appendSP = !useCacheFriendly
+    ? undefined
+    : FINDINGS_CONTRACT_PASSES.has(pass)
+      ? STABLE_SYSTEM_PROMPT_SUFFIX_WITH_CONTRACT
+      : STABLE_SYSTEM_PROMPT_SUFFIX;
+  // --effort is a session-level setting: send it only on the call that CREATES
+  // the session (not on --resume), so resumed passes inherit it and we never
+  // change effort mid-session (the one unverified CLI interaction). All the
+  // high-value passes (explore, security, critique, summary) initialize their
+  // own session, so they still receive their intended level.
+  const resuming = session ? session.initialized : false;
+  const effort = resuming ? undefined : deps.effortForPass?.(pass);
   const r = await deps.cli.run(prompt, {
     cwd: deps.workspaceRoot,
     model: deps.model,
     timeoutMs: deps.cliTimeoutMs ?? 600000,
     allowedTools,
     sessionId: session?.sessionId,
-    resume: session ? session.initialized : false,
+    resume: resuming,
+    effort,
     jsonSchema,
-    appendSystemPrompt: useCacheFriendly ? STABLE_SYSTEM_PROMPT_SUFFIX : undefined,
+    appendSystemPrompt: appendSP,
     excludeDynamicSystemPromptSections: useCacheFriendly,
     onStderr: (s) => {
       deps.log(`[claude:${pass}:stderr] ${s.trim()}`);

@@ -10,6 +10,7 @@ import { runConsolidationPass } from './passes/consolidation';
 import { createSession, SessionState } from './sessionManager';
 import { PassName } from '../events';
 import { buildSpecialistPasses } from './passes/specialists';
+import { isCliContentRefusal } from '../../claude/cliClient';
 
 /**
  * run a list of PlannedPasses concurrently with bounded parallelism.
@@ -232,9 +233,27 @@ export async function runSpecialistsInParallel(
       // and return a tagged result so the post-batch step knows to mark
       // this specialist as skipped.
       const errMsg = (err as any)?.message ?? String(err);
-      deps.log(`[${step.pass}] failed: ${errMsg}`);
+      // A content-policy refusal is a skip, not an error — surface it as such so
+      // the panel doesn't flag a failed specialist the user has to act on.
+      const refusal = isCliContentRefusal(err);
+      deps.log(`[${step.pass}] ${refusal ? 'auto-skipped (content policy)' : 'failed'}: ${errMsg}`);
       const next = applyChain.then(() => {
-        events?.emit({ kind: 'passError', pass: step.pass, error: errMsg, at: Date.now() });
+        if (refusal) {
+          events?.emit({
+            kind: 'conditionalSkip',
+            pass: step.pass,
+            reason: "Blocked by Anthropic's content policy (security-sensitive content) — skipped automatically",
+            at: Date.now(),
+          });
+          events?.emit({
+            kind: 'log',
+            level: 'warn',
+            message: `The "${step.pass}" specialist was blocked by Anthropic's Usage Policy as security-sensitive content and was skipped automatically.`,
+            at: Date.now(),
+          });
+        } else {
+          events?.emit({ kind: 'passError', pass: step.pass, error: errMsg, at: Date.now() });
+        }
         state.skippedPasses.push(step.pass);
       });
       applyChain = next.catch(() => {});

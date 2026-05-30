@@ -1,6 +1,6 @@
 import { ChangeMapEntry, DiffFile, FindingIndexEntry, ProjectContext, ReasoningDepth } from '../../../types';
 import { Lang } from '../../../i18n';
-import { buildSystemPreamble } from '../system';
+import { buildSystemPreamble, isCacheFriendly } from '../system';
 import { JSON_CONTRACT_FINDINGS_ONLY, antiDuplicationBlock, changeMapBlock, truncate } from '../shared';
 
 export function buildPermutePrompt(args: {
@@ -32,7 +32,7 @@ export function buildPermutePrompt(args: {
     '--- DIFF ---',
     args.diff,
     '',
-    JSON_CONTRACT_FINDINGS_ONLY,
+    ...(isCacheFriendly() ? [] : [JSON_CONTRACT_FINDINGS_ONLY]),
   ].join('\n');
 }
 

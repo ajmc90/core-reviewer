@@ -550,15 +550,38 @@ export function stripDiffToFiles(rawDiff: string, includePaths: Set<string>): st
 }
 
 function globMatch(pattern: string, str: string): boolean {
-  const re = new RegExp(
-    '^' +
-      pattern
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*\*\//g, '(?:.*/)?')
-        .replace(/\*\*/g, '.*')
-        .replace(/\*/g, '[^/]*')
-        .replace(/\?/g, '[^/]') +
-      '$',
-  );
-  return re.test(str);
+  // Single-pass compile: glob tokens are translated to regex fragments as we
+  // scan, so a fragment we emit (which itself contains *, ?, (, ), etc.) is
+  // never re-processed by a later token translation. The previous multi-pass
+  // .replace() chain corrupted EVERY "**/" pattern — the * and ? inside the
+  // injected "(?:.*/)?" were rewritten by the subsequent * and ? passes into
+  // "([^/]:.[^/]*/)[^/]" — so none of the default "**/" globs (node_modules,
+  // lockfiles, snapshots, .env) ever matched and those exclusions silently
+  // no-op'd. Compiling in one pass fixes the whole family of patterns.
+  const SPECIAL = '.+^${}()|[]\\';
+  let re = '^';
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === '*') {
+      if (pattern[i + 1] === '*') {
+        if (pattern[i + 2] === '/') {
+          re += '(?:.*/)?'; // "**/" → zero or more leading path segments
+          i += 2;
+        } else {
+          re += '.*'; // "**" → anything, including path separators
+          i += 1;
+        }
+      } else {
+        re += '[^/]*'; // "*" → anything except a path separator
+      }
+    } else if (c === '?') {
+      re += '[^/]';
+    } else if (SPECIAL.includes(c)) {
+      re += '\\' + c;
+    } else {
+      re += c;
+    }
+  }
+  re += '$';
+  return new RegExp(re).test(str);
 }

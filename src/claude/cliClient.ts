@@ -62,7 +62,20 @@ export interface CliRunOptions {
    * CLI doesn't advertise the flag.
    */
   excludeDynamicSystemPromptSections?: boolean;
+  /**
+   * Opus-4.8 reasoning effort for the session (--effort). Set it only on the
+   * call that CREATES the session (not on --resume): --effort is documented as
+   * a session-level setting, so the orchestrator sends it once at session init
+   * and lets resumed calls inherit it — sidestepping the unverified
+   * change-effort-on-resume interaction. Silently ignored when the installed
+   * CLI doesn't advertise --effort. Affects thinking/output tokens (latency +
+   * quality), not the cache_creation cost bucket.
+   */
+  effort?: CliEffort;
 }
+
+/** Opus-4.8 --effort levels, lowest → highest reasoning. */
+export type CliEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /**
  * Feature-detection policy for optional CLI flags
@@ -151,6 +164,31 @@ export interface CliResult {
 }
 
 /**
+ * Thrown when the Claude CLI exits because Anthropic's Usage Policy refused the
+ * request as security-sensitive ("cyber") content — a stop_reason=refusal. This
+ * is a CONTENT decision, not a setup / auth / network failure, so callers treat
+ * it specially: the orchestrator auto-skips the offending pass (retrying the
+ * identical prompt is deterministically futile) and lets the rest of the review
+ * complete instead of surfacing the misleading "is the CLI installed?" error.
+ */
+export class CliContentRefusalError extends Error {
+  readonly isContentRefusal = true;
+  constructor(message: string) {
+    super(message);
+    this.name = 'CliContentRefusalError';
+  }
+}
+
+/**
+ * True when err is a content-policy refusal. Checks instanceof AND a duck-typed
+ * flag so detection survives the error crossing module boundaries / re-wraps.
+ */
+export function isCliContentRefusal(err: unknown): boolean {
+  return err instanceof CliContentRefusalError
+    || (typeof err === 'object' && err !== null && (err as { isContentRefusal?: boolean }).isContentRefusal === true);
+}
+
+/**
  * Feature detection: parse `claude --help` once per CLI path to learn which
  * long-form flags the installed CLI supports. Older CLI versions reject
  * unknown flags with a non-zero exit and "error: unknown option ...", which
@@ -193,6 +231,15 @@ function detectCliFeatures(cliPath: string): Promise<Set<string>> {
     }
   });
   cliFeatureCache.set(cliPath, p);
+  // Non-sticky on failure: if detection resolved to an EMPTY set (spawn error
+  // or --help timeout), drop the cache entry so a later call retries instead
+  // of disabling every optional optimization flag (--session-id, --json-schema,
+  // --append-system-prompt, --exclude-dynamic-system-prompt-sections) for the
+  // entire review. A single transient `claude --help` hiccup used to poison the
+  // whole run; now only the one pass that raced the hiccup loses the flags.
+  void p.then((flags) => {
+    if (flags.size === 0) cliFeatureCache.delete(cliPath);
+  });
   return p;
 }
 
@@ -207,6 +254,19 @@ function detectCliFeatures(cliPath: string): Promise<Set<string>> {
  */
 export class ClaudeCliClient {
   constructor(private cliPath: string) {}
+
+  /**
+   * Warm the `--help` feature-detection cache off the critical path. Fire-and-
+   * forget: the first real run() awaits the SAME cached Promise, so prewarming
+   * while the orchestrator does its git + project-context IO removes the
+   * detection spawn from the first pass's latency (~0.3-1.5s, up to the 5s
+   * timeout in the worst case). Safe to call repeatedly — the cache de-dupes
+   * by cliPath, and the non-sticky failure path means a prewarm that hit a
+   * transient error won't poison later runs.
+   */
+  prewarm(): void {
+    void detectCliFeatures(this.cliPath);
+  }
 
   async ping(): Promise<{ ok: boolean; error?: string }> {
     try {
@@ -248,6 +308,10 @@ export class ClaudeCliClient {
     const wantExcludeDynamic = opts.excludeDynamicSystemPromptSections === true;
     const useExcludeDynamic = wantExcludeDynamic && ok('--exclude-dynamic-system-prompt-sections');
     if (wantExcludeDynamic && !useExcludeDynamic && !detectionFailed) noteSkip('--exclude-dynamic-system-prompt-sections');
+
+    const wantEffort = !!opts.effort;
+    const useEffort = wantEffort && ok('--effort');
+    if (wantEffort && !useEffort && !detectionFailed) noteSkip('--effort');
 
     // When --append-system-prompt isn't supported, fold the role/style suffix
     // into the user prompt with a delimiter so the model still receives it.
@@ -301,6 +365,11 @@ export class ClaudeCliClient {
       }
       if (useExcludeDynamic) {
         args.push('--exclude-dynamic-system-prompt-sections');
+      }
+      // Opus-4.8 reasoning dial. Only set on session-init calls (the caller
+      // omits opts.effort on --resume) so we never change effort mid-session.
+      if (useEffort) {
+        args.push('--effort', opts.effort!);
       }
 
       const proc = spawn(this.cliPath, args, {
@@ -439,7 +508,16 @@ export class ClaudeCliClient {
         clearTimeout(timeout);
         if (killed) return;
         if (code !== 0) {
-          reject(new Error(buildFailureMessage(this.cliPath, code, stderr, diagnostics, rawOutput)));
+          // Distinguish an Anthropic content-policy refusal (stop_reason=refusal)
+          // from a real CLI failure. The refusal is a CONTENT decision — common
+          // when reviewing security-sensitive code — so we surface a precise,
+          // non-alarming message and a typed error the orchestrator auto-skips,
+          // instead of the misleading "is the CLI installed?" text.
+          if (isContentRefusalText(rawOutput) || isContentRefusalText(stderr) || diagnostics.some(isContentRefusalText)) {
+            reject(new CliContentRefusalError(buildContentRefusalMessage()));
+          } else {
+            reject(new Error(buildFailureMessage(this.cliPath, code, stderr, diagnostics, rawOutput)));
+          }
           return;
         }
 
@@ -560,6 +638,37 @@ function extractModelUsage(raw: any): Record<string, CliModelUsage> {
     };
   }
   return out;
+}
+
+/**
+ * Signature-match the CLI's content-policy refusal output. The CLI emits the
+ * refusal as a result event carrying stop_reason=refusal plus Usage-Policy /
+ * cyber wording (on stdout NDJSON, sometimes echoed to stderr). Only consulted
+ * when the process already exited non-zero, so a successful pass whose findings
+ * happen to mention these phrases is never misclassified.
+ */
+function isContentRefusalText(text: string): boolean {
+  if (!text) return false;
+  return /"stop_reason"\s*:\s*"refusal"/i.test(text)
+    || /blocked under Anthropic'?s Usage Policy/i.test(text)
+    || /violative\s+\S+\s+content/i.test(text)
+    || /Cyber Verification Program/i.test(text);
+}
+
+/**
+ * Clear, actionable message for a content-policy refusal — deliberately NOT the
+ * generic "is the CLI installed?" text, because nothing is wrong with the setup.
+ */
+function buildContentRefusalMessage(): string {
+  return [
+    "Anthropic's Usage Policy blocked this pass as security-sensitive (“cyber”) content.",
+    'This is NOT a setup, auth, or network problem — the Claude CLI is working normally. It happens when',
+    'the reviewed code concentrates exploit-level detail or committed secrets (common in security reviews,',
+    'especially the self-critique pass, which aggregates every finding).',
+    'The pass was skipped automatically; the rest of the review continued.',
+    'Reduce recurrence by excluding secret-bearing files (claudeReviewer.contextExcludeGlobs, e.g. **/.env*),',
+    'or request an adjustment via Anthropic’s Cyber Verification Program (https://claude.com/form/cyber-use-case).',
+  ].join('\n');
 }
 
 /**

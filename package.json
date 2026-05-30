@@ -413,6 +413,7 @@
             "type": "string"
           },
           "default": [
+            "**/.env*",
             "**/package-lock.json",
             "**/yarn.lock",
             "**/pnpm-lock.yaml",
@@ -501,6 +502,16 @@
           "type": "boolean",
           "default": false,
           "description": "%config.useExploreSubagent%"
+        },
+        "claudeReviewer.effortByPass": {
+          "type": "boolean",
+          "default": false,
+          "description": "%config.effortByPass%"
+        },
+        "claudeReviewer.leanExplore": {
+          "type": "boolean",
+          "default": false,
+          "description": "%config.leanExplore%"
         }
       }
     },
