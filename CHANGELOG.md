@@ -5,6 +5,68 @@ All notable changes to **Claude Branch Reviewer** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] — 2026-05-30
+
+Performance, robustness, and a long-standing glob bug. The headline: a typical
+review is meaningfully faster out of the box, and a review of vulnerable code no
+longer dies on a confusing error.
+
+### Added
+
+- **Per-pass reasoning effort (`effortByPass`, on by default).** Reasoning depth
+  now also drives the Claude CLI's `--effort` per pass — but only ever downward.
+  The mechanical passes (structural file discovery, the exploration change map,
+  the final summary) run at low effort because deep reasoning buys them nothing;
+  the analytical passes (specialists, gaps, alternatives, critique) stay at the
+  model's own default. Cuts the discovery phase's wall-clock with no change to
+  what gets reviewed. Silently ignored on CLI versions without `--effort`.
+- **Lean discovery (`leanExplore`, on by default).** The exploration pass emits
+  compact findings — it still walks every file (it's the safety net that sees
+  the whole enriched diff), but the depth (exploit detail, fixes, alternatives)
+  is added later by the specialists and critique on the findings that survive.
+  Exploration was the pipeline's biggest single time sink; trimming the prose it
+  writes (and that critique re-does anyway) roughly halves it.
+
+### Changed
+
+- **The new optimization defaults are forced on once, after updating.** On the
+  first launch after this update, `effortByPass` and `leanExplore` are enabled
+  for you — overriding only an explicit, stale `false` from before. It runs
+  exactly once, keyed by release version; if you later turn either off, it stays
+  off.
+- **Secret files are kept out of the prompt.** `**/.env*` is now in the default
+  `contextExcludeGlobs`, so the review sees that an env file changed but never
+  its contents.
+- **A blocked pass no longer derails the review.** When Anthropic's Usage Policy
+  refuses a pass as security-sensitive ("cyber") content — most often
+  self-critique on a vulnerability-heavy diff — that one pass is now auto-skipped
+  with a clear note in the live log, and the review completes with everything the
+  other passes found. No more misleading "is the CLI installed?" failure.
+
+### Fixed
+
+- **Exclusion globs actually work now.** The `**/`-prefixed patterns in
+  `ignoreGlobs` and `contextExcludeGlobs` (node_modules, lockfiles, snapshots,
+  `dist`, `*.min.js`, `.env`) silently matched nothing because of a bug in the
+  glob compiler — so those files were never excluded. The matcher is rewritten;
+  the documented defaults finally take effect.
+- **Self-critique's drop-rate alert no longer cries wolf.** It fired on healthy
+  runs (the anti-duplication contract is built to drop weak extensions by
+  design). It now separates by-design extension culling from dropped *standalone*
+  findings and only warns on the latter.
+- **A transient `claude --help` failure no longer poisons the whole review.** CLI
+  feature-detection is no longer sticky on failure, so a one-off hiccup stops
+  disabling every cache/optimization flag for the rest of the run.
+
+### Deprecated
+
+- **`useExploreSubagent`.** There's no reliable way to detect whether the
+  installed CLI exposes the Explore/Task sub-agent, and delegating can be slower
+  with no measured win. Left off; marked deprecated in settings.
+- **`sessionReuseScope: 'all'`.** Discouraged — it accumulates the session
+  transcript and grows per-pass tokens quadratically. Use `within-phase` (the
+  default).
+
 ## [0.6.1] — 2026-05-27
 
 ### Security
